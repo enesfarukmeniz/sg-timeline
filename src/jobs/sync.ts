@@ -7,7 +7,8 @@ import {isDlc} from '../steam.ts';
 import {countingSteamgiftsClient, steamgiftsClient} from '../steamgifts.ts';
 import {countSteamgiftsRequest} from '../sync/request-counter.ts';
 import {syncSteamgifts} from '../sync/steamgifts-sync.ts';
-import {syncStatuses} from '../sync/steamlib-sync.ts';
+import {describeStatusSync, syncStatuses} from '../sync/statuses.ts';
+import {blaeoClient} from '../blaeo.ts';
 import {run} from './run.ts';
 
 const steamId = process.argv[2];
@@ -26,9 +27,8 @@ await run('sync', async (db, config) => {
     try {
         for (const user of users) {
             const result = await syncSteamgifts({db, steamgifts, isDlc, delayMs: config.STEAMGIFTS_DELAY_MS, log}, user.id);
-            if (result?.state === 'linked' && steamlib) {
-                const statuses = await syncStatuses(db, steamlib, user.id);
-                log(`${user.steam_id}: ${statuses.inSteamlib} of ${statuses.won} won games in steamlib, ${statuses.changed.length} statuses changed`);
+            if (result?.state === 'linked') {
+                log(`${user.steam_id}: ${describeStatusSync(await syncStatuses(db, {steamlib, blaeo: blaeoClient}, user.id))}`);
             }
         }
     } finally {

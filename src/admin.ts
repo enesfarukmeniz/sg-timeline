@@ -66,6 +66,9 @@ export async function adminOverview(db: Database, now: number): Promise<AdminOve
             sql<number>`(count(*) FILTER (WHERE last_seen_at >= ${new Date(now - DAY)}))::int`.as('active24h'),
             sql<number>`(count(*) FILTER (WHERE last_seen_at >= ${new Date(now - 7 * DAY)}))::int`.as('active7d'),
             sql<number>`(count(*) FILTER (WHERE NOT is_public))::int`.as('private'),
+            sql<number>`(count(*) FILTER (WHERE status_source = 'steamlib'))::int`.as('statusesSteamlib'),
+            sql<number>`(count(*) FILTER (WHERE status_source = 'blaeo'))::int`.as('statusesBlaeo'),
+            sql<number>`(count(*) FILTER (WHERE status_source = 'none'))::int`.as('statusesNone'),
         ]).executeTakeFirstOrThrow(),
         db.selectFrom('users').select([
             sql<number>`(count(*) FILTER (WHERE sg_state = 'linked' AND crawled_at IS NOT NULL))::int`.as('linked'),

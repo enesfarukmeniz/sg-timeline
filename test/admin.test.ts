@@ -57,7 +57,10 @@ describe('admin', () => {
         expect((await admin.get('/api/me').expect(200)).body.is_admin).toBe(true);
 
         const {body} = await admin.get('/api/admin/overview').expect(200);
-        expect(body.users).toEqual({total: 2, active24h: 1, active7d: 1, private: 1}); // the admin was just seen
+        expect(body.users).toEqual({
+            total: 2, active24h: 1, active7d: 1, private: 1, // the admin was just seen
+            statusesSteamlib: 2, statusesBlaeo: 0, statusesNone: 0,
+        });
         expect(body.steamgifts).toMatchObject({linked: 1, notCrawled: 0, pending: 1, notFound: 0, today: 2});
         expect(body.steamgifts.days).toHaveLength(14);
         expect(body.worker.schedules.map((s: {task: string}) => s.task)).toContain('nightly-sync');

@@ -1,5 +1,4 @@
 import type {JobHelpers, TaskList} from 'graphile-worker';
-import type pg from 'pg';
 import {z} from 'zod';
 
 import {PERIOD_NAMES} from '../api-types.ts';
@@ -7,10 +6,11 @@ import type {Database} from '../db/database.ts';
 import type {SteamgiftsClient} from '../steamgifts.ts';
 import {fixWins, storeStatistics} from '../sync/statistics-jobs.ts';
 import {syncSteamgifts} from '../sync/steamgifts-sync.ts';
-import {syncStatuses} from '../sync/steamlib-sync.ts';
+import {describeStatusSync, type StatusSources, syncStatuses} from '../sync/statuses.ts';
 
 export const TASK = {
     syncUser: 'sync-user',
+    syncStatuses: 'sync-statuses',
     nightlySync: 'nightly-sync',
     storeStatistics: 'store-statistics',
     fixWins: 'fix-wins',
@@ -37,6 +37,11 @@ export function addSyncUserJob(addJob: AddJob, userId: number) {
     return addJob(TASK.syncUser, {userId}, {queueName: STEAMGIFTS_QUEUE, jobKey: `${TASK.syncUser}:${userId}`, maxAttempts: 1});
 }
 
+// statuses only (after the user picks another source): no steamgifts request
+export function addSyncStatusesJob(addJob: AddJob, userId: number) {
+    return addJob(TASK.syncStatuses, {userId}, {jobKey: `${TASK.syncStatuses}:${userId}`, maxAttempts: 1});
+}
+
 // Scheduled tasks in Graphile Worker's crontab format, in UTC. `fill` runs a missed schedule once
 // when the worker comes back within that window.
 const period = (name: string) => `{"period":"${name}"}`;
@@ -52,7 +57,7 @@ export interface TaskDeps {
     db: Database;
     steamgifts: SteamgiftsClient;
     isDlc: (appId: number) => Promise<boolean>;
-    steamlib: pg.Pool | null; // null: no status source configured
+    statusSources: StatusSources;
     delayMs: number;
 }
 
@@ -67,9 +72,16 @@ export function createTaskList(deps: TaskDeps): TaskList {
             const {userId} = userPayload.parse(payload);
             const log = (message: string) => helpers.logger.info(message);
             const result = await syncSteamgifts({...deps, log}, userId);
-            if (result?.state === 'linked' && deps.steamlib) {
-                const statuses = await syncStatuses(db, deps.steamlib, userId);
-                log(`user ${userId}: ${statuses.inSteamlib} of ${statuses.won} won games in steamlib, ${statuses.changed.length} statuses changed`);
+            if (result?.state === 'linked') {
+                log(`user ${userId}: ${describeStatusSync(await syncStatuses(db, deps.statusSources, userId))}`);
+            }
+        },
+
+        async [TASK.syncStatuses](payload: unknown, helpers: JobHelpers) {
+            const {userId} = userPayload.parse(payload);
+            const exists = await db.selectFrom('users').select('id').where('id', '=', userId).executeTakeFirst();
+            if (exists) {
+                helpers.logger.info(`user ${userId}: ${describeStatusSync(await syncStatuses(db, deps.statusSources, userId))}`);
             }
         },
 

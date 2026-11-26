@@ -20,17 +20,23 @@ export interface UserProfile {
 }
 
 // GET /api/me
+// where game statuses come from: steamlib, BLAEO, or none (left as they are)
+export const STATUS_SOURCES = ['steamlib', 'blaeo', 'none'] as const;
+export type StatusSource = (typeof STATUS_SOURCES)[number];
+
 export interface Me {
     steam_id: string;
     display_name: string;
     avatar_url: string | null;
     is_public: boolean;
+    status_source: StatusSource;
     is_admin: boolean;
 }
 
-// PATCH /api/me
+// PATCH /api/me: any of these
 export interface MeUpdate {
-    is_public: boolean;
+    is_public?: boolean;
+    status_source?: StatusSource;
 }
 
 export interface Win {
@@ -66,7 +72,10 @@ export interface StatisticsResponse {
 // GET /api/admin/overview (admins only): everything the admin page shows
 export interface AdminOverview {
     generated_at: string;
-    users: {total: number; active24h: number; active7d: number; private: number};
+    users: {
+        total: number; active24h: number; active7d: number; private: number;
+        statusesSteamlib: number; statusesBlaeo: number; statusesNone: number; // where their statuses come from
+    };
     steamgifts: {
         linked: number; // account found and read
         notCrawled: number; // account found, first read still to come

@@ -20,7 +20,7 @@
     "db:migrate": "node --env-file-if-exists=.env src/db/migrate.ts",
     "db:codegen": "node --env-file-if-exists=.env node_modules/kysely-codegen/dist/cli/bin.js --dialect postgres --out-file src/db/types.generated.ts --include-pattern 'public.*' --exclude-pattern 'public.kysely_*' --date-parser string",
     "sync": "node --env-file-if-exists=.env src/jobs/sync.ts",
-    "steamlib-sync": "node --env-file-if-exists=.env src/jobs/steamlib-sync.ts",
+    "statuses": "node --env-file-if-exists=.env src/jobs/statuses.ts",
     "win-fixer:weekly": "node --env-file-if-exists=.env src/jobs/win-fixer.ts weekly",
     "win-fixer:monthly": "node --env-file-if-exists=.env src/jobs/win-fixer.ts monthly",
     "win-fixer:yearly": "node --env-file-if-exists=.env src/jobs/win-fixer.ts yearly",

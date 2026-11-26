@@ -5,6 +5,7 @@ import pg from 'pg';
 
 import {loadConfig} from './config.ts';
 import {createDatabase} from './db/database.ts';
+import {blaeoClient} from './blaeo.ts';
 import {isDlc} from './steam.ts';
 import {countingSteamgiftsClient, steamgiftsClient} from './steamgifts.ts';
 import {countSteamgiftsRequest} from './sync/request-counter.ts';
@@ -14,13 +15,13 @@ const config = loadConfig();
 const db = createDatabase(config.DATABASE_URL);
 const steamlib = config.STEAMLIB_DATABASE_URL ? new pg.Pool({connectionString: config.STEAMLIB_DATABASE_URL, max: 2}) : null;
 if (!steamlib) {
-    console.warn('STEAMLIB_DATABASE_URL is not set: game statuses are not synced');
+    console.warn('STEAMLIB_DATABASE_URL is not set: statuses of users who picked steamlib are not synced');
 }
 
 const runner = await run({
     connectionString: config.DATABASE_URL,
     concurrency: 2,
-    taskList: createTaskList({db, steamgifts: countingSteamgiftsClient(steamgiftsClient, () => countSteamgiftsRequest(db)), isDlc, steamlib, delayMs: config.STEAMGIFTS_DELAY_MS}),
+    taskList: createTaskList({db, steamgifts: countingSteamgiftsClient(steamgiftsClient, () => countSteamgiftsRequest(db)), isDlc, statusSources: {steamlib, blaeo: blaeoClient}, delayMs: config.STEAMGIFTS_DELAY_MS}),
     // always pass parsed items: an empty crontab string would make Graphile look for a crontab file
     parsedCronItems: parseCrontab(crontab),
     noHandleSignals: true,

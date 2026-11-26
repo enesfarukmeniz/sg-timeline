@@ -4,7 +4,8 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
 import {type ParsedGiveaway, type ParsedPage, type SteamgiftsClient, SteamgiftsHttpError} from '../src/steamgifts.ts';
 import {codeFor, syncSteamgifts} from '../src/sync/steamgifts-sync.ts';
-import {syncStatuses} from '../src/sync/steamlib-sync.ts';
+import type {BlaeoClient, BlaeoGame} from '../src/blaeo.ts';
+import {syncStatuses} from '../src/sync/statuses.ts';
 import {createTaskList} from '../src/worker/tasks.ts';
 import {TEST_DATABASE_URL, testDatabase, truncateAll} from './db.ts';
 import {jobRecorder} from './fake-steam.ts';
@@ -184,6 +185,18 @@ describe('syncSteamgifts', () => {
     });
 });
 
+// BLAEO stand-in: games per steam id; no entry means no BLAEO account
+function fakeBlaeo(libraries: Record<string, BlaeoGame[]>) {
+    const requests: string[] = [];
+    const client: BlaeoClient = {
+        async fetchGames(steamId) {
+            requests.push(steamId);
+            return libraries[steamId] ?? null;
+        },
+    };
+    return {client, requests};
+}
+
 describe('syncStatuses', () => {
     // a stand-in steamlib database with just the two tables the sync reads
     const NAME = 'sg_timeline_steamlib_test';
@@ -215,21 +228,64 @@ describe('syncStatuses', () => {
             giveaway('G2', 2, '2026-09-01T10:00:00Z'), giveaway('D99', 99, '2026-08-01T10:00:00Z'),
         ]});
         await syncSteamgifts(deps(sg.client), 1);
+        const sources = {steamlib, blaeo: fakeBlaeo({}).client};
 
-        const dry = await syncStatuses(db, steamlib, 1, {dryRun: true});
-        expect(dry).toMatchObject({won: 3, inSteamlib: 2});
+        const dry = await syncStatuses(db, sources, 1, {dryRun: true});
+        expect(dry).toMatchObject({source: 'steamlib', won: 3, found: 2});
         expect(await db.selectFrom('user_games').selectAll().execute()).toEqual([]);
 
-        await syncStatuses(db, steamlib, 1);
+        await syncStatuses(db, sources, 1);
         expect(await db.selectFrom('user_games').select(['app_id', 'status', 'playtime']).orderBy('app_id').execute()).toEqual([
             {app_id: 3, status: 'blacklisted', playtime: 7},
             {app_id: 5, status: 'beaten', playtime: 120},
         ]);
-        expect((await syncStatuses(db, steamlib, 1)).changed).toEqual([]); // nothing new the second time
+        expect((await syncStatuses(db, sources, 1)).changed).toEqual([]); // nothing new the second time
+    });
+
+    it('reads BLAEO when the user picked it: one request, its progress mapped', async () => {
+        const sg = fakeSteamgifts({[ALICE]: 'alice'}, {alice: [
+            giveaway('G5', 5, '2026-11-20T10:00:00Z'), giveaway('G6', 6, '2026-11-19T10:00:00Z'),
+            giveaway('G7', 7, '2026-11-18T10:00:00Z'), giveaway('G8', 8, '2026-11-17T10:00:00Z'),
+            giveaway('G9', 9, '2026-11-16T10:00:00Z'),
+        ]});
+        await syncSteamgifts(deps(sg.client), 1);
+        await db.updateTable('users').set({status_source: 'blaeo'}).where('id', '=', 1).execute();
+        const blaeo = fakeBlaeo({[ALICE]: [
+            {appId: 5, progress: 'completed', playtime: 300},
+            {appId: 6, progress: 'wont play', playtime: 3},
+            {appId: 7, progress: 'unfinished', playtime: 40},
+            {appId: 8, progress: null, playtime: 0}, // uncategorized: backlog
+            {appId: 9, progress: 'some new progress', playtime: 0}, // unknown to us: left alone
+            {appId: 1234, progress: 'beaten', playtime: 9}, // not won
+        ]});
+
+        expect(await syncStatuses(db, {steamlib, blaeo: blaeo.client}, 1)).toMatchObject({source: 'blaeo', won: 5, found: 4});
+        expect(blaeo.requests).toEqual([ALICE]);
+        expect(await db.selectFrom('user_games').select(['app_id', 'status', 'playtime']).orderBy('app_id').execute()).toEqual([
+            {app_id: 5, status: 'beaten', playtime: 300},
+            {app_id: 6, status: 'blacklisted', playtime: 3},
+            {app_id: 7, status: 'active', playtime: 40},
+            {app_id: 8, status: 'backlog', playtime: 0},
+        ]);
+    });
+
+    it('leaves statuses alone without a BLAEO account, or with the source "none"', async () => {
+        const sg = fakeSteamgifts({[ALICE]: 'alice'}, {alice: [giveaway('G5', 5, '2026-11-20T10:00:00Z')]});
+        await syncSteamgifts(deps(sg.client), 1);
+        await db.insertInto('user_games').values({user_id: 1, app_id: 5, status: 'active', playtime: 1}).execute();
+        const blaeo = fakeBlaeo({});
+
+        await db.updateTable('users').set({status_source: 'blaeo'}).where('id', '=', 1).execute();
+        expect(await syncStatuses(db, {steamlib, blaeo: blaeo.client}, 1)).toMatchObject({found: 0, changed: [], note: 'no BLAEO account'});
+
+        await db.updateTable('users').set({status_source: 'none'}).where('id', '=', 1).execute();
+        expect(await syncStatuses(db, {steamlib, blaeo: blaeo.client}, 1)).toMatchObject({source: 'none', changed: []});
+        expect(blaeo.requests).toEqual([ALICE]); // none asks nobody
+        expect(await db.selectFrom('user_games').select('status').execute()).toEqual([{status: 'active'}]);
     });
 
     it('leaves users without a steamlib account alone', async () => {
-        expect(await syncStatuses(db, steamlib, 2)).toEqual({won: 0, inSteamlib: 0, changed: []});
+        expect(await syncStatuses(db, {steamlib, blaeo: fakeBlaeo({}).client}, 2)).toEqual({source: 'steamlib', won: 0, found: 0, changed: []});
     });
 });
 
@@ -241,7 +297,7 @@ describe('nightly-sync task', () => {
             {id: 4, steam_id: '76561198000000004', display_name: 'old', sg_state: 'not_found', sg_checked_at: new Date('2026-01-01')},
         ]).execute();
         const queue = jobRecorder();
-        const tasks = createTaskList({...deps(fakeSteamgifts({}, {}).client), steamlib: null});
+        const tasks = createTaskList({...deps(fakeSteamgifts({}, {}).client), statusSources: {steamlib: null, blaeo: fakeBlaeo({}).client}});
         const helpers = {addJob: queue.addJob, logger: {info: () => {}}} as never;
         await tasks['nightly-sync']!({}, helpers);
         expect(queue.jobs.map((job) => job.payload).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))))

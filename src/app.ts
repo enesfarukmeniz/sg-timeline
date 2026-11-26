@@ -4,14 +4,14 @@ import {sql} from 'kysely';
 import {z} from 'zod';
 
 import {
-    PERIOD_NAMES, type GameStatus, type Me, type PeriodName, type StatisticsResponse, type SteamgiftsState,
+    PERIOD_NAMES, STATUS_SOURCES, type GameStatus, type Me, type PeriodName, type StatusSource, type StatisticsResponse, type SteamgiftsState,
     type UserProfile, type Win,
 } from './api-types.ts';
 import {adminRouter} from './admin.ts';
 import {createAuth, requireUser} from './auth.ts';
 import type {Database} from './db/database.ts';
 import type {SteamClient} from './steam.ts';
-import type {AddJob} from './worker/tasks.ts';
+import {addSyncStatusesJob, type AddJob} from './worker/tasks.ts';
 import {computeStatistics, countedWins, PERIODS, periodStart} from './statistics.ts';
 
 const HISTORY_LENGTH = 17;
@@ -27,7 +27,9 @@ export interface AppOptions {
     now?: () => number;
 }
 
-const meUpdate = z.object({is_public: z.boolean()}).strict();
+const meUpdate = z.object({is_public: z.boolean(), status_source: z.enum(STATUS_SOURCES)})
+    .partial().strict()
+    .refine((update) => Object.keys(update).length > 0);
 
 export function createApp(db: Database, options: AppOptions): express.Express {
     const app = express();
@@ -63,10 +65,14 @@ export function createApp(db: Database, options: AppOptions): express.Express {
 
     api.get('/me', requireUser, async (req, res) => {
         const user = await db.selectFrom('users')
-            .select(['steam_id', 'display_name', 'avatar_url', 'is_public'])
+            .select(['steam_id', 'display_name', 'avatar_url', 'is_public', 'status_source'])
             .where('id', '=', req.user!.id)
             .executeTakeFirstOrThrow();
-        const me: Me = {...user, is_admin: (options.adminSteamIds ?? []).includes(user.steam_id)};
+        const me: Me = {
+            ...user,
+            status_source: user.status_source as StatusSource,
+            is_admin: (options.adminSteamIds ?? []).includes(user.steam_id),
+        };
         res.json(me);
     });
 
@@ -77,6 +83,12 @@ export function createApp(db: Database, options: AppOptions): express.Express {
             return;
         }
         await db.updateTable('users').set(update.data).where('id', '=', req.user!.id).execute();
+        // another status source: read the statuses from it now (no steamgifts request)
+        if (update.data.status_source) {
+            await addSyncStatusesJob(options.addJob, req.user!.id).catch((error: Error) => {
+                console.error(`could not queue a status sync for user ${req.user!.id}: ${error.message}`);
+            });
+        }
         res.status(204).end();
     });
 

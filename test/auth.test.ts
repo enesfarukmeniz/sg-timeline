@@ -63,7 +63,7 @@ describe('Steam login', () => {
         expect(steam.verified).toHaveLength(1);
 
         const me = await agent.get('/api/me').expect(200);
-        expect(me.body).toEqual({steam_id: STEAM_ID, display_name: 'Gabe', avatar_url: 'https://avatars/gabe.jpg', is_public: true, is_admin: false});
+        expect(me.body).toEqual({steam_id: STEAM_ID, display_name: 'Gabe', avatar_url: 'https://avatars/gabe.jpg', is_public: true, status_source: 'steamlib', is_admin: false});
         const user = await db.selectFrom('users').selectAll().executeTakeFirstOrThrow();
         expect(user).toMatchObject({steam_id: STEAM_ID, sg_state: 'pending', is_public: true});
     });
@@ -165,6 +165,17 @@ describe('account', () => {
         await agent.get(`/api/users/${STEAM_ID}/wins`).expect(200);
         await request(app).get(`/api/users/${STEAM_ID}`).expect(404);
         await request(app).get(`/api/users/${STEAM_ID}/statistics/weekly`).expect(404);
+    });
+
+    it('can pick where statuses come from; that queues a status sync (no steamgifts)', async () => {
+        const agent = request.agent(app);
+        await signIn(agent);
+        queue.jobs.length = 0;
+        await agent.patch('/api/me').send({status_source: 'blaeo'}).expect(204);
+        await agent.patch('/api/me').send({status_source: 'somewhere'}).expect(400);
+        await agent.patch('/api/me').send({}).expect(400);
+        expect((await agent.get('/api/me').expect(200)).body.status_source).toBe('blaeo');
+        expect(queue.jobs).toEqual([{task: 'sync-statuses', payload: {userId: 1}, options: {jobKey: 'sync-statuses:1', maxAttempts: 1}}]);
     });
 
     it('can be deleted, with everything of the user', async () => {

@@ -85,6 +85,12 @@ const statusShare = computed(() => {
                     <div class="tile"><dt>Active in 7 days</dt><dd>{{ n(data.users.active7d) }}</dd></div>
                     <div class="tile"><dt>Private profiles</dt><dd>{{ n(data.users.private) }}</dd></div>
                 </dl>
+                <h3>Statuses from</h3>
+                <dl class="tiles">
+                    <div class="tile"><dt>steamlib</dt><dd>{{ n(data.users.statusesSteamlib) }}</dd></div>
+                    <div class="tile"><dt>BLAEO</dt><dd>{{ n(data.users.statusesBlaeo) }}</dd></div>
+                    <div class="tile"><dt>Not synced</dt><dd>{{ n(data.users.statusesNone) }}</dd></div>
+                </dl>
             </section>
 
             <section class="card" aria-labelledby="ad-steamgifts">

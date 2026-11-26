@@ -78,6 +78,7 @@ export interface Users {
   sg_checked_at: Timestamp | null;
   sg_state: Generated<string>;
   sg_username: string | null;
+  status_source: Generated<string>;
   steam_id: string;
 }
 

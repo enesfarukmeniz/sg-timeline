@@ -132,6 +132,6 @@ GET    /api/users/:steamId/statistics/:period
 3. ✅ **Steamgifts:** eşleştirme ve kuyrukla çalışan artımlı tarama. Cron yerine worker kullanılır.
 4. ✅ **Kullanıcı başına durum ve istatistik:** steamlib-sync ve istatistik işleri herkes için çalışır.
 5. **Sunucuya kurulum:** PostgreSQL, systemd ile web ve worker, nginx, ortam değişkenleri.
-6. *(Sonra)* İkinci durum entegrasyonu.
+6. ✅ İkinci durum kaynağı: BLAEO. Kullanıcı ayarlardan steamlib, BLAEO ya da "senkronlama" seçer.
 
 Her aşama ayrı commit'ler halinde gelir ve sonunda uygulama çalışır durumda olur.

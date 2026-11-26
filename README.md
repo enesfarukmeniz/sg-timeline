@@ -41,7 +41,7 @@ users, steamgifts accounts and requests per day, the data and the worker queue. 
 
 - **sync-user**, right after a user's first login and for everyone at night: finds the steamgifts
   account, reads the won giveaways (only new pages after the first time), then copies statuses from
-  steamlib. These jobs share one queue, so steamgifts sees one request at a time
+  the source the user picked in the settings (steamlib, BLAEO or none). These jobs share one queue, so steamgifts sees one request at a time
   (`STEAMGIFTS_DELAY_MS` apart).
 - **nightly-sync** at 01:00 UTC: queues sync-user for every user (users without a steamgifts
   account are looked up again weekly).
@@ -51,7 +51,7 @@ users, steamgifts accounts and requests per day, the data and the worker queue. 
 Steamgifts only answers the whitelisted server IP: run the worker there, or locally through its VPN.
 Invite-only giveaways show no link to visitors who aren't signed in; those wins are stored without one.
 
-The same work by hand: `npm run sync [-- <steamid64>]`, `npm run steamlib-sync [-- --dry-run]`,
+The same work by hand: `npm run sync [-- <steamid64>]`, `npm run statuses [-- <steamid64>] [-- --dry-run]`,
 `npm run statistics:weekly|monthly|yearly`, `npm run win-fixer:weekly|monthly|yearly`.
 Don't run `sync` while the worker is syncing.
 
