@@ -34,6 +34,8 @@ describe('20261126_01_multi_user on legacy data', () => {
     });
 
     it('splits games into items, giveaways and wins', async () => {
+        // all of them already checked for being a DLC: no Steam store request for old wins
+        expect(await db.selectFrom('steam_items').select('steam_id').where('dlc_checked_at', 'is', null).execute()).toEqual([]);
         expect(await db.selectFrom('steam_items').select(['kind', 'steam_id', 'app_id', 'is_dlc']).orderBy('steam_id').execute())
             .toEqual([
                 {kind: 'sub', steam_id: 85500, app_id: 208650, is_dlc: false},

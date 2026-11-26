@@ -99,9 +99,10 @@ async function migrateLegacyData(db: Kysely<any>): Promise<void> {
     await sql`
         SELECT setval(pg_get_serial_sequence('users', 'id'), 1);
 
-        INSERT INTO steam_items (kind, steam_id, app_id, name, image_url, store_url)
+        -- the old app checked every game for being a DLC; the ones that are come from dlcs below
+        INSERT INTO steam_items (kind, steam_id, app_id, name, image_url, store_url, dlc_checked_at)
         SELECT CASE WHEN steam_link LIKE '%/sub/%' THEN 'sub' ELSE 'app' END,
-               steam_id, COALESCE(steam_id_real, steam_id), game_name, game_image_url, steam_link
+               steam_id, COALESCE(steam_id_real, steam_id), game_name, game_image_url, steam_link, now()
         FROM games;
 
         INSERT INTO steam_items (kind, steam_id, app_id, store_url, is_dlc, dlc_checked_at)
