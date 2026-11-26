@@ -33,7 +33,10 @@ steamgifts_requests  day (UTC), requests
   links a user to it.
 - A status belongs to a game, not to a giveaway: a game won twice shows the same status twice.
 - DLC wins are stored, so later syncs recognise them, but they are never shown or counted. The
-  Steam store is asked once per app whether it is a DLC, however many users won it.
+  Steam store is asked once per app whether it is a DLC (soundtracks count as one too), however
+  many users won it. It allows about 200 requests per 5 minutes, so the checks are paced and run
+  in their own queue; an app the store refused to answer for is asked again later, and counts as a
+  game until then.
 - The first migration turns a database of the old single-user app into user #1.
 
 Migrations are Kysely migrations in `src/db/migrations/`. `src/db/types.generated.ts` is generated

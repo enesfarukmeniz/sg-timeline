@@ -1,4 +1,4 @@
-// Steam store API: is this app a DLC?
+// Steam store API: is this app an add-on rather than a game (a DLC or a soundtrack)?
 export async function isDlc(appId: number): Promise<boolean> {
     const response = await fetch(`https://store.steampowered.com/api/appdetails?appids=${appId}&filters=basic`);
     if (!response.ok) {
@@ -6,7 +6,7 @@ export async function isDlc(appId: number): Promise<boolean> {
     }
     const body = (await response.json()) as Record<string, {success: boolean; data?: {type?: string}}> | null;
     const details = body?.[appId];
-    return details?.success === true && details.data?.type === 'dlc';
+    return details?.success === true && ['dlc', 'music'].includes(details.data?.type ?? '');
 }
 
 export interface PlayerSummary {

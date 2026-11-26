@@ -3,26 +3,31 @@
 // page without anything new, so a normal night costs one request per user.
 import {createHash} from 'node:crypto';
 
-import type {Database} from '../db/database.ts';
 import {type ParsedGiveaway, type SteamgiftsClient, SteamgiftsHttpError} from '../clients/steamgifts.ts';
+import type {Database} from '../db/database.ts';
+import {sleep} from './sleep.ts';
 
 export interface SteamgiftsSyncDeps {
     db: Database;
     steamgifts: SteamgiftsClient;
-    isDlc: (appId: number) => Promise<boolean>;
     delayMs: number; // between two requests to steamgifts
     log: (message: string) => void;
+    // aborted when the worker shuts down: the sync stops before the next page
+    signal?: AbortSignal;
 }
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export type SyncResult =
     | {state: 'not_found'}
-    | {state: 'linked'; username: string; added: number};
+    | {state: 'linked'; username: string; added: number}
+    // stopped early; a sync from nextPage continues it
+    | {state: 'interrupted'; username: string; added: number; nextPage: number};
 
-// links the account if needed and crawls; does nothing for unknown users
-export async function syncSteamgifts(deps: SteamgiftsSyncDeps, userId: number): Promise<SyncResult | null> {
-    const {db, steamgifts, log} = deps;
+type CrawlResult = {added: number; nextPage: number | null};
+
+// links the account if needed and reads the won pages, from fromPage when continuing an
+// interrupted sync; does nothing for unknown users
+export async function syncSteamgifts(deps: SteamgiftsSyncDeps, userId: number, fromPage = 1): Promise<SyncResult | null> {
+    const {db, log} = deps;
     const user = await db.selectFrom('users').select(['id', 'steam_id', 'sg_state', 'sg_username', 'crawled_at'])
         .where('id', '=', userId).executeTakeFirst();
     if (!user) {
@@ -38,9 +43,9 @@ export async function syncSteamgifts(deps: SteamgiftsSyncDeps, userId: number): 
         }
     }
 
-    let added: number;
+    let result: CrawlResult;
     try {
-        added = await crawl(deps, user, username);
+        result = await crawl(deps, user, username, fromPage);
     } catch (error) {
         // a 404 may mean a renamed account: one more lookup, one more try with the new name
         if (!(error instanceof SteamgiftsHttpError && error.status === 404) || user.sg_state !== 'linked') {
@@ -55,7 +60,12 @@ export async function syncSteamgifts(deps: SteamgiftsSyncDeps, userId: number): 
             throw error;
         }
         username = renamed;
-        added = await crawl(deps, user, username);
+        result = await crawl(deps, user, username, 1);
+    }
+    const {added, nextPage} = result;
+    if (nextPage !== null) {
+        log(`${username}: ${added} new wins, interrupted before page ${nextPage}`);
+        return {state: 'interrupted', username, added, nextPage};
     }
     await db.updateTable('users').set({crawled_at: new Date()}).where('id', '=', user.id).execute();
     log(`${username}: ${added} new wins`);
@@ -63,29 +73,32 @@ export async function syncSteamgifts(deps: SteamgiftsSyncDeps, userId: number): 
 }
 
 // one request; stores whether the account exists and its name
-async function lookUpAccount({db, steamgifts, log, delayMs}: SteamgiftsSyncDeps, user: {id: number; steam_id: string}) {
+async function lookUpAccount({db, steamgifts, log, delayMs, signal}: SteamgiftsSyncDeps, user: {id: number; steam_id: string}) {
     const username = await steamgifts.findUsername(user.steam_id);
     await db.updateTable('users')
         .set({sg_username: username, sg_state: username ? 'linked' : 'not_found', sg_checked_at: new Date()})
         .where('id', '=', user.id)
         .execute();
     log(`${user.steam_id}: ${username ? `steamgifts user ${username}` : 'no steamgifts account'}`);
-    await sleep(delayMs);
+    await sleep(delayMs, signal);
     return username;
 }
 
-// reads the won pages; returns how many wins are new
-async function crawl(deps: SteamgiftsSyncDeps, user: {id: number; crawled_at: Date | null}, username: string): Promise<number> {
+// reads the won pages; nextPage is where an aborted crawl stopped
+async function crawl(deps: SteamgiftsSyncDeps, user: {id: number; crawled_at: Date | null}, username: string, fromPage: number): Promise<CrawlResult> {
     let added = 0;
-    for (let page = 1; ; page++) {
+    for (let page = fromPage; ; page++) {
+        if (deps.signal?.aborted) {
+            return {added, nextPage: page};
+        }
         const {giveaways, hasNextPage} = await deps.steamgifts.fetchWonPage(username, page);
         const fresh = await saveWins(deps, user.id, giveaways);
         added += fresh;
         // a first crawl reads every page, later ones stop at the first page without anything new
         if (!hasNextPage || (user.crawled_at && fresh === 0)) {
-            return added;
+            return {added, nextPage: null};
         }
-        await sleep(deps.delayMs);
+        await sleep(deps.delayMs, deps.signal);
     }
 }
 
@@ -108,7 +121,7 @@ export function codeFor(giveaway: ParsedGiveaway): string {
 }
 
 // stores the giveaways and the user's wins; returns how many wins are new for the user
-async function saveWins({db, isDlc, log}: SteamgiftsSyncDeps, userId: number, giveaways: ParsedGiveaway[]): Promise<number> {
+async function saveWins({db}: SteamgiftsSyncDeps, userId: number, giveaways: ParsedGiveaway[]): Promise<number> {
     if (!giveaways.length) {
         return 0;
     }
@@ -129,23 +142,11 @@ async function saveWins({db, isDlc, log}: SteamgiftsSyncDeps, userId: number, gi
 
     for (const giveaway of fresh) {
         const {item} = giveaway;
-        const stored = await db.selectFrom('steam_items').select('is_dlc')
-            .where('kind', '=', item.kind).where('steam_id', '=', item.steam_id)
-            .executeTakeFirst();
-        if (!stored) {
-            // asked once per item; packages (subs) are never DLCs
-            const dlc = item.kind === 'app' ? await isDlc(item.steam_id).catch((error: Error) => {
-                log(`could not check whether app ${item.steam_id} is a DLC, treating it as a game: ${error.message}`);
-                return false;
-            }) : false;
-            await db.insertInto('steam_items')
-                .values({...item, app_id: item.steam_id, is_dlc: dlc, dlc_checked_at: new Date()})
-                .onConflict((oc) => oc.doNothing())
-                .execute();
-            if (dlc) {
-                log(`dlc: ${item.name} (${item.steam_id})`);
-            }
-        }
+        // apps are checked for being a DLC later (sync/dlcs.ts); packages (subs) never are one
+        await db.insertInto('steam_items')
+            .values({...item, app_id: item.steam_id, is_dlc: false, dlc_checked_at: item.kind === 'sub' ? new Date() : null})
+            .onConflict((oc) => oc.doNothing())
+            .execute();
 
         const code = codeFor(giveaway);
         await db.insertInto('giveaways')

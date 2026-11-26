@@ -2,6 +2,7 @@ import {sql} from 'kysely';
 import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
 import {type ParsedGiveaway, type ParsedPage, type SteamgiftsClient, SteamgiftsHttpError} from '../src/clients/steamgifts.ts';
+import {checkDlcs} from '../src/sync/dlcs.ts';
 import {codeFor, syncSteamgifts} from '../src/sync/steamgifts.ts';
 import type {BlaeoClient, BlaeoGame} from '../src/clients/blaeo.ts';
 import {createSteamlibDatabase, type SteamlibDatabase} from '../src/clients/steamlib.ts';
@@ -47,9 +48,9 @@ function fakeSteamgifts(accounts: Record<string, string>, wins: Record<string, P
 }
 
 const DLC_APPS = new Set([99]);
-const deps = (client: SteamgiftsClient) => ({
-    db, steamgifts: client, isDlc: async (appId: number) => DLC_APPS.has(appId), delayMs: 0, log: () => {},
-});
+const isDlc = async (appId: number) => DLC_APPS.has(appId);
+const deps = (client: SteamgiftsClient) => ({db, steamgifts: client, isDlc, delayMs: 0, log: () => {}});
+const dlcDeps = {db, isDlc, log: () => {}, delayMs: 0};
 
 const ALICE = '76561198000000001';
 const BOB = '76561198000000002';
@@ -80,11 +81,21 @@ describe('syncSteamgifts', () => {
         const user = await db.selectFrom('users').selectAll().where('id', '=', 1).executeTakeFirstOrThrow();
         expect(user).toMatchObject({sg_state: 'linked', sg_username: 'alice'});
         expect(user.crawled_at).not.toBeNull();
-        expect(await db.selectFrom('steam_items').select(['kind', 'steam_id', 'is_dlc']).orderBy('steam_id').execute()).toEqual([
-            {kind: 'app', steam_id: 1, is_dlc: false},
-            {kind: 'sub', steam_id: 3, is_dlc: false},
-            {kind: 'app', steam_id: 5, is_dlc: false},
-            {kind: 'app', steam_id: 99, is_dlc: true},
+        const items = () => db.selectFrom('steam_items').select(['kind', 'steam_id', 'is_dlc', (eb) => eb('dlc_checked_at', 'is not', null).as('checked')])
+            .orderBy('steam_id').execute();
+        // apps wait for the DLC check, packages never need one
+        expect(await items()).toEqual([
+            {kind: 'app', steam_id: 1, is_dlc: false, checked: false},
+            {kind: 'sub', steam_id: 3, is_dlc: false, checked: true},
+            {kind: 'app', steam_id: 5, is_dlc: false, checked: false},
+            {kind: 'app', steam_id: 99, is_dlc: false, checked: false},
+        ]);
+        expect(await checkDlcs(dlcDeps)).toEqual({checked: 3, dlcs: 1, pending: 0, failed: false});
+        expect(await items()).toEqual([
+            {kind: 'app', steam_id: 1, is_dlc: false, checked: true},
+            {kind: 'sub', steam_id: 3, is_dlc: false, checked: true},
+            {kind: 'app', steam_id: 5, is_dlc: false, checked: true},
+            {kind: 'app', steam_id: 99, is_dlc: true, checked: true},
         ]);
         expect(await db.selectFrom('user_wins').select('giveaway_code').where('user_id', '=', 1).orderBy('giveaway_code').execute())
             .toEqual([{giveaway_code: 'D99'}, {giveaway_code: 'G1'}, {giveaway_code: 'G3'}, {giveaway_code: 'G5'}]);
@@ -174,6 +185,25 @@ describe('syncSteamgifts', () => {
             .toEqual({sg_state: 'not_found'});
     });
 
+    it('stops before the next page when aborted, and continues from there', async () => {
+        const wins = [...aliceWins, giveaway('G0', 10, '2025-01-01T10:00:00Z')]; // 3 pages
+        const sg = fakeSteamgifts({[ALICE]: 'alice'}, {alice: wins});
+        const stop = new AbortController();
+        const fetchWonPage = sg.client.fetchWonPage;
+        sg.client.fetchWonPage = async (username, page) => {
+            stop.abort(); // the worker starts shutting down while page 1 is read
+            return fetchWonPage(username, page);
+        };
+        expect(await syncSteamgifts({...deps(sg.client), signal: stop.signal}, 1))
+            .toEqual({state: 'interrupted', username: 'alice', added: 2, nextPage: 2});
+        expect(await db.selectFrom('users').select('crawled_at').where('id', '=', 1).executeTakeFirstOrThrow()).toEqual({crawled_at: null});
+
+        sg.client.fetchWonPage = fetchWonPage;
+        sg.requests.length = 0;
+        expect(await syncSteamgifts(deps(sg.client), 1, 2)).toEqual({state: 'linked', username: 'alice', added: 3});
+        expect(sg.requests).toEqual(['alice/won/2', 'alice/won/3']);
+    });
+
     it('shares a giveaway won by several users', async () => {
         const shared = giveaway('MULTI', 5, '2026-11-20T10:00:00Z');
         const sg = fakeSteamgifts({[ALICE]: 'alice', [BOB]: 'bob'}, {alice: [shared], bob: [shared]});
@@ -182,6 +212,32 @@ describe('syncSteamgifts', () => {
         expect(await db.selectFrom('giveaways').select('code').execute()).toEqual([{code: 'MULTI'}]);
         expect(await db.selectFrom('user_wins').selectAll().orderBy('user_id').execute())
             .toEqual([{user_id: 1, giveaway_code: 'MULTI'}, {user_id: 2, giveaway_code: 'MULTI'}]);
+    });
+});
+
+describe('checkDlcs', () => {
+    beforeEach(async () => {
+        await db.insertInto('steam_items').values([1, 2, 3].map((id) =>
+            ({kind: 'app' as const, steam_id: id, app_id: id, name: `App ${id}`, store_url: `https://store/app/${id}`}))).execute();
+    });
+
+    it('stops at the first refusal and leaves the rest for the next round', async () => {
+        const asked: number[] = [];
+        let refuse = true;
+        const steam = async (appId: number) => {
+            asked.push(appId);
+            if (appId === 2 && refuse) {
+                throw new Error('steam store returned HTTP 429 for app 2');
+            }
+            return appId === 3;
+        };
+        expect(await checkDlcs({...dlcDeps, isDlc: steam})).toEqual({checked: 1, dlcs: 0, pending: 2, failed: true});
+        expect(asked).toEqual([1, 2]);
+
+        refuse = false;
+        expect(await checkDlcs({...dlcDeps, isDlc: steam})).toEqual({checked: 2, dlcs: 1, pending: 0, failed: false});
+        expect(asked).toEqual([1, 2, 2, 3]);
+        expect(await db.selectFrom('steam_items').select(['steam_id', 'is_dlc']).where('dlc_checked_at', 'is', null).execute()).toEqual([]);
     });
 });
 
@@ -231,6 +287,7 @@ describe('syncStatuses', () => {
             giveaway('G2', 2, '2026-09-01T10:00:00Z'), giveaway('D99', 99, '2026-08-01T10:00:00Z'),
         ]});
         await syncSteamgifts(deps(sg.client), 1);
+        await checkDlcs(dlcDeps);
         const sources = {steamlib, blaeo: fakeBlaeo({}).client};
 
         const dry = await syncStatuses(db, sources, 1, {dryRun: true});
@@ -289,6 +346,27 @@ describe('syncStatuses', () => {
 
     it('leaves users without a steamlib account alone', async () => {
         expect(await syncStatuses(db, {steamlib, blaeo: fakeBlaeo({}).client}, 2)).toEqual({source: 'steamlib', won: 0, found: 0, changed: []});
+    });
+});
+
+describe('sync-user task', () => {
+    it('queues the continuation when the worker stops it, and the DLC check for new wins', async () => {
+        const sg = fakeSteamgifts({[ALICE]: 'alice'}, {alice: [giveaway('G5', 5, '2026-11-20T10:00:00Z'), giveaway('G4', 4, '2026-11-19T10:00:00Z'),
+            giveaway('G3', 3, '2026-11-18T10:00:00Z')]});
+        const queue = jobRecorder();
+        const tasks = createTaskList({...deps(sg.client), statusSources: {steamlib: null, blaeo: fakeBlaeo({}).client}});
+        const stop = new AbortController();
+        const fetchWonPage = sg.client.fetchWonPage;
+        sg.client.fetchWonPage = async (username, page) => {
+            stop.abort();
+            return fetchWonPage(username, page);
+        };
+        const helpers = {addJob: queue.addJob, logger: {info: () => {}}, abortSignal: stop.signal} as never;
+        await tasks['sync-user']!({userId: 1}, helpers);
+        expect(queue.jobs.map(({task, payload}) => ({task, payload}))).toEqual([
+            {task: 'check-dlcs', payload: {}},
+            {task: 'sync-user', payload: {userId: 1, fromPage: 2}},
+        ]);
     });
 });
 

@@ -58,7 +58,11 @@ The worker (Graphile Worker, queue in the `graphile_worker` schema) runs:
 - **sync-user**, right after a user's first login and for everyone at night: finds the steamgifts
   account, reads the won giveaways (only new pages after the first time), then copies statuses from
   the source the user picked in the settings (steamlib, BLAEO or none). These jobs share one queue,
-  so steamgifts sees one request at a time (`STEAMGIFTS_DELAY_MS` apart).
+  so steamgifts sees one request at a time (`STEAMGIFTS_DELAY_MS` apart). When the worker stops
+  during a sync, the sync ends before the next page and the next worker continues from there.
+- **check-dlcs**, after a sync that found new wins and at 01:05: asks the Steam store whether the
+  new apps are DLCs, 1.5 s apart. When the store refuses (HTTP 429), the rest is tried again 15
+  minutes later.
 - **nightly-sync** at 01:00 UTC: queues sync-user for every user (users without a steamgifts
   account are looked up again weekly).
 - **fix-wins** at 01:10 and **store-statistics** at 01:15 (weekly on Mondays, monthly on the 1st,
