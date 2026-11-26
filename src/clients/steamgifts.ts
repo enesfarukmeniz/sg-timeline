@@ -1,6 +1,8 @@
 import * as cheerio from 'cheerio';
 import type {Element} from 'domhandler';
 
+import type {ItemKind} from '../shared/api.ts';
+
 const BASE_URL = 'https://www.steamgifts.com';
 
 const HEADERS = {
@@ -10,10 +12,11 @@ const HEADERS = {
 };
 
 export interface ParsedGiveaway {
-    code: string | null; // null: the row has no link (invite-only giveaways, for visitors not signed in)
+    // null when the row has no link: invite-only giveaways, for visitors who aren't signed in
+    code: string | null;
     url: string | null;
     item: {
-        kind: 'app' | 'sub';
+        kind: ItemKind;
         steam_id: number;
         name: string | null; // HTML, as steamgifts shows it
         image_url: string | null;
@@ -32,9 +35,24 @@ export interface ParsedPage {
     hasNextPage: boolean;
 }
 
+export interface SteamgiftsClient {
+    // the username of a steam account, or null when it has no steamgifts account
+    findUsername(steamId: string): Promise<string | null>;
+    fetchWonPage(username: string, page: number): Promise<ParsedPage>;
+}
+
+export class SteamgiftsHttpError extends Error {
+    readonly status: number;
+
+    constructor(status: number, message: string) {
+        super(message);
+        this.status = status;
+    }
+}
+
 const backgroundUrl = (value: string | undefined) => value?.replace(/^url\((.*)\)$/, '$1') ?? null;
 
-// a row, or null if it has no steam store link (nothing to show for it)
+// rows without a steam store link are skipped: there is nothing to show for them
 function parseRow($: cheerio.CheerioAPI, el: Element): ParsedGiveaway | null {
     const $el = $(el);
     const $name = $('.giveaway__heading__name', $el);
@@ -63,7 +81,7 @@ function parseRow($: cheerio.CheerioAPI, el: Element): ParsedGiveaway | null {
         code,
         url: code ? BASE_URL + path : null,
         item: {
-            kind: store[1] as 'app' | 'sub',
+            kind: store[1] as ItemKind,
             steam_id: Number(store[2]),
             name: $name.html(),
             image_url: $thumbnail.length ? backgroundUrl($thumbnail.css('background-image')) : null,
@@ -87,54 +105,42 @@ export function parseGiveawayList(html: string): ParsedPage {
     };
 }
 
-export class SteamgiftsHttpError extends Error {
-    readonly status: number;
-
-    constructor(status: number, message: string) {
-        super(message);
-        this.status = status;
-    }
-}
-
-export async function fetchWonPage(username: string, page: number): Promise<ParsedPage> {
-    const url = `${BASE_URL}/user/${encodeURIComponent(username)}/giveaways/won/search?page=${page}`;
-    const response = await fetch(url, {headers: HEADERS});
-    if (!response.ok) {
-        throw new SteamgiftsHttpError(response.status,
-            `steamgifts returned HTTP ${response.status} (${response.headers.get('server')}) for ${url}`);
-    }
-    return parseGiveawayList(await response.text());
-}
-
-// what syncing needs from steamgifts; tests replace it with a fake
-export interface SteamgiftsClient {
-    findUsername(steamId: string): Promise<string | null>;
-    fetchWonPage(username: string, page: number): Promise<ParsedPage>;
-}
-
 export const steamgiftsClient: SteamgiftsClient = {
-    findUsername: (steamId) => findUsername(steamId),
-    fetchWonPage: (username, page) => fetchWonPage(username, page),
+    // steamgifts.com/go/user/<steamid64> redirects to the profile when there is one
+    async findUsername(steamId) {
+        const response = await fetch(`${BASE_URL}/go/user/${steamId}`, {headers: HEADERS, redirect: 'manual'});
+        if (response.status >= 300 && response.status < 400) {
+            const location = response.headers.get('location') ?? '';
+            const username = new URL(location, BASE_URL).pathname.match(/^\/user\/([^/]+)/)?.[1];
+            return username ? decodeURIComponent(username) : null;
+        }
+        if (response.ok || response.status === 404) {
+            return null;
+        }
+        throw new SteamgiftsHttpError(response.status, `steamgifts returned HTTP ${response.status} for /go/user/${steamId}`);
+    },
+
+    async fetchWonPage(username, page) {
+        const url = `${BASE_URL}/user/${encodeURIComponent(username)}/giveaways/won/search?page=${page}`;
+        const response = await fetch(url, {headers: HEADERS});
+        if (!response.ok) {
+            throw new SteamgiftsHttpError(response.status,
+                `steamgifts returned HTTP ${response.status} (${response.headers.get('server')}) for ${url}`);
+        }
+        return parseGiveawayList(await response.text());
+    },
 };
 
-// counts every request (per UTC day) before it is made; shown on the admin page
+// counts each request before it is made (shown on the admin page)
 export function countingSteamgiftsClient(client: SteamgiftsClient, count: () => Promise<void>): SteamgiftsClient {
     return {
-        findUsername: async (steamId) => { await count(); return client.findUsername(steamId); },
-        fetchWonPage: async (username, page) => { await count(); return client.fetchWonPage(username, page); },
+        async findUsername(steamId) {
+            await count();
+            return client.findUsername(steamId);
+        },
+        async fetchWonPage(username, page) {
+            await count();
+            return client.fetchWonPage(username, page);
+        },
     };
-}
-
-// steamgifts.com/go/user/<steamid64> redirects to the user's profile, if they have an account
-export async function findUsername(steamId: string): Promise<string | null> {
-    const response = await fetch(`${BASE_URL}/go/user/${steamId}`, {headers: HEADERS, redirect: 'manual'});
-    const location = response.headers.get('location') ?? '';
-    if (response.status >= 300 && response.status < 400) {
-        const username = new URL(location, BASE_URL).pathname.match(/^\/user\/([^/]+)/)?.[1];
-        return username ? decodeURIComponent(username) : null;
-    }
-    if (response.ok || response.status === 404) {
-        return null;
-    }
-    throw new Error(`steamgifts returned HTTP ${response.status} for /go/user/${steamId}`);
 }

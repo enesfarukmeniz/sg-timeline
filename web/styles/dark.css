@@ -1,8 +1,6 @@
 /*
- * Theme tokens. Light keeps the original look. Dark: near-neutral surfaces (no blue cast), and
- * its own steps of the four status colors, checked with the dataviz palette validator on the dark
- * page (lightness band, colorblind separation 13 dE, contrast >= 3:1) and for text contrast on
- * every card tint (text >= 10:1, muted >= 4.5:1). Applied by <html data-theme> (web/theme.ts).
+ * Theme tokens, switched by <html data-theme> (web/theme.ts). The dark status colors are checked
+ * for colorblind separation and contrast on the dark page and on every card tint.
  */
 
 :root {

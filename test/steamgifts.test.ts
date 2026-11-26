@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {describe, expect, it} from 'vitest';
 
-import {parseGiveawayList} from '../src/steamgifts.ts';
+import {parseGiveawayList} from '../src/clients/steamgifts.ts';
 
 const html = readFileSync(new URL('./fixtures/giveaway-list.html', import.meta.url), 'utf8');
 

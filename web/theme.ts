@@ -1,7 +1,7 @@
 import {computed, ref} from 'vue';
 
-// The theme choice: System (default), Light or Dark, remembered per browser. index.html applies
-// the same choice inline before the app loads, so the first paint already has the right theme.
+// System (default), Light or Dark, remembered per browser. index.html applies the same choice
+// inline, so the first paint already has the right theme.
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type ThemeName = 'light' | 'dark';

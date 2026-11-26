@@ -1,17 +1,17 @@
-import express, {type NextFunction, type Request, type Response} from 'express';
 import {parseCrontab} from 'graphile-worker';
 import {sql} from 'kysely';
 
-import type {AdminOverview, AdminUser, StatusSource, SteamgiftsState} from './api-types.ts';
+import {utcDay} from './dates.ts';
 import type {Database} from './db/database.ts';
-import {crontab} from './worker/tasks.ts';
+import type {AdminOverview, AdminUser} from './shared/api.ts';
+import {TASK, crontab} from './worker/tasks.ts';
 
 const DAY = 24 * 60 * 60 * 1000;
 // ready jobs waiting this long with none running mean the worker isn't picking them up
 const STALLED_AFTER_MS = 5 * 60 * 1000;
+const FAILED_SYNCS_SHOWN = 20;
 
 const iso = (date: Date | string | null | undefined) => (date ? new Date(date).toISOString() : null);
-const utcDay = (time: number) => new Date(time).toISOString().slice(0, 10);
 
 // the next minute (UTC) a crontab item matches, within 8 days
 function nextRun(match: (d: {min: number; hour: number; date: number; month: number; dow: number}) => boolean, from: number) {
@@ -24,32 +24,44 @@ function nextRun(match: (d: {min: number; hour: number; date: number; month: num
     return null;
 }
 
-// Graphile's job counts, failed syncs and schedule runs; null when its tables don't exist yet
-async function workerTables(db: Database, now: number) {
-    const exists = await sql<{ok: boolean}>`SELECT to_regclass('graphile_worker.jobs') IS NOT NULL AS ok`.execute(db);
-    if (!exists.rows[0]?.ok) {
-        return null;
-    }
-    const staleBefore = new Date(now - STALLED_AFTER_MS);
-    const jobs = await sql<{task: string; queued: number; running: number; failed: number; oldest: Date | null; stale: number}>`
-        SELECT task_identifier AS task,
-               count(*) FILTER (WHERE locked_at IS NULL AND attempts < max_attempts)::int AS queued,
-               count(*) FILTER (WHERE locked_at IS NOT NULL)::int AS running,
-               count(*) FILTER (WHERE locked_at IS NULL AND attempts >= max_attempts)::int AS failed,
-               min(run_at) FILTER (WHERE locked_at IS NULL AND attempts < max_attempts) AS oldest,
-               count(*) FILTER (WHERE locked_at IS NULL AND attempts < max_attempts AND run_at < ${staleBefore})::int AS stale
-        FROM graphile_worker.jobs GROUP BY task_identifier ORDER BY task_identifier`.execute(db);
-    // sync jobs have a single attempt: a failed one stays in the table with its error
-    const failedSyncs = await sql<{steam_id: string; display_name: string; message: string | null; at: Date | null}>`
-        SELECT u.steam_id, u.display_name, j.last_error AS message, j.updated_at AS at
-        FROM graphile_worker.jobs j
-        JOIN users u ON u.id = split_part(j.key, ':', 2)::int -- job key 'sync-user:<user id>'
-        WHERE j.task_identifier = 'sync-user' AND j.key LIKE 'sync-user:%'
-          AND j.locked_at IS NULL AND j.attempts >= j.max_attempts
-        ORDER BY j.updated_at DESC LIMIT 20`.execute(db);
-    const runs = await sql<{identifier: string; last_execution: Date | null}>`
-        SELECT identifier, last_execution FROM graphile_worker._private_known_crontabs`.execute(db);
-    return {jobs: jobs.rows, failedSyncs: failedSyncs.rows, runs: new Map(runs.rows.map((r) => [r.identifier, r.last_execution]))};
+function users(db: Database, now: number) {
+    return db.selectFrom('users')
+        .select((eb) => [
+            eb.fn.countAll<number>().as('total'),
+            eb.fn.countAll<number>().filterWhere('last_seen_at', '>=', new Date(now - DAY)).as('active24h'),
+            eb.fn.countAll<number>().filterWhere('last_seen_at', '>=', new Date(now - 7 * DAY)).as('active7d'),
+            eb.fn.countAll<number>().filterWhere('is_public', '=', false).as('private'),
+            eb.fn.countAll<number>().filterWhere('status_source', '=', 'steamlib').as('statusesSteamlib'),
+            eb.fn.countAll<number>().filterWhere('status_source', '=', 'blaeo').as('statusesBlaeo'),
+            eb.fn.countAll<number>().filterWhere('status_source', '=', 'none').as('statusesNone'),
+            eb.fn.countAll<number>().filterWhere((f) => f.and([f('sg_state', '=', 'linked'), f('crawled_at', 'is not', null)])).as('linked'),
+            eb.fn.countAll<number>().filterWhere((f) => f.and([f('sg_state', '=', 'linked'), f('crawled_at', 'is', null)])).as('notCrawled'),
+            eb.fn.countAll<number>().filterWhere('sg_state', '=', 'pending').as('pending'),
+            eb.fn.countAll<number>().filterWhere('sg_state', '=', 'not_found').as('notFound'),
+        ])
+        .executeTakeFirstOrThrow();
+}
+
+async function data(db: Database) {
+    const wins = await db.selectFrom('user_wins as w')
+        .innerJoin('giveaways as g', 'g.code', 'w.giveaway_code')
+        .innerJoin('steam_items as i', (join) =>
+            join.onRef('i.kind', '=', 'g.item_kind').onRef('i.steam_id', '=', 'g.item_steam_id'))
+        .leftJoin('user_games as ug', (join) =>
+            join.onRef('ug.user_id', '=', 'w.user_id').onRef('ug.app_id', '=', 'i.app_id'))
+        .select((eb) => [
+            eb.fn.countAll<number>().filterWhere('i.is_dlc', '=', false).as('wins'),
+            eb.fn.countAll<number>().filterWhere('i.is_dlc', '=', true).as('dlc_wins'),
+            eb.fn.countAll<number>().filterWhere((f) => f.and([f('i.is_dlc', '=', false), f('ug.status', 'is not', null)])).as('with_status'),
+        ])
+        .executeTakeFirstOrThrow();
+    const giveaways = await db.selectFrom('giveaways')
+        .select((eb) => [
+            eb.fn.countAll<number>().as('giveaways'),
+            eb.fn.countAll<number>().filterWhere((f) => f(f.val('private'), '=', f.fn.any('types'))).as('invite_only'),
+        ])
+        .executeTakeFirstOrThrow();
+    return {...giveaways, ...wins};
 }
 
 async function steamgiftsDays(db: Database, now: number) {
@@ -59,70 +71,84 @@ async function steamgiftsDays(db: Database, now: number) {
     return days.map((day) => ({day, requests: requests.get(day) ?? 0}));
 }
 
-export async function adminOverview(db: Database, now: number): Promise<AdminOverview> {
-    const [users, steamgifts, data, worker, days] = await Promise.all([
-        db.selectFrom('users').select([
-            sql<number>`count(*)::int`.as('total'),
-            sql<number>`(count(*) FILTER (WHERE last_seen_at >= ${new Date(now - DAY)}))::int`.as('active24h'),
-            sql<number>`(count(*) FILTER (WHERE last_seen_at >= ${new Date(now - 7 * DAY)}))::int`.as('active7d'),
-            sql<number>`(count(*) FILTER (WHERE NOT is_public))::int`.as('private'),
-            sql<number>`(count(*) FILTER (WHERE status_source = 'steamlib'))::int`.as('statusesSteamlib'),
-            sql<number>`(count(*) FILTER (WHERE status_source = 'blaeo'))::int`.as('statusesBlaeo'),
-            sql<number>`(count(*) FILTER (WHERE status_source = 'none'))::int`.as('statusesNone'),
-        ]).executeTakeFirstOrThrow(),
-        db.selectFrom('users').select([
-            sql<number>`(count(*) FILTER (WHERE sg_state = 'linked' AND crawled_at IS NOT NULL))::int`.as('linked'),
-            sql<number>`(count(*) FILTER (WHERE sg_state = 'linked' AND crawled_at IS NULL))::int`.as('notCrawled'),
-            sql<number>`(count(*) FILTER (WHERE sg_state = 'pending'))::int`.as('pending'),
-            sql<number>`(count(*) FILTER (WHERE sg_state = 'not_found'))::int`.as('notFound'),
-        ]).executeTakeFirstOrThrow(),
-        sql<{giveaways: number; wins: number; dlc_wins: number; invite_only: number; with_status: number}>`
-            SELECT (SELECT count(*) FROM giveaways)::int AS giveaways,
-                   (SELECT count(*) FROM user_wins)::int AS wins,
-                   (SELECT count(*) FROM user_wins w JOIN giveaways g ON g.code = w.giveaway_code
-                       JOIN steam_items i ON (i.kind, i.steam_id) = (g.item_kind, g.item_steam_id) WHERE i.is_dlc)::int AS dlc_wins,
-                   (SELECT count(*) FROM giveaways WHERE 'private' = ANY(types))::int AS invite_only,
-                   (SELECT count(*) FROM user_wins w JOIN giveaways g ON g.code = w.giveaway_code
-                       JOIN steam_items i ON (i.kind, i.steam_id) = (g.item_kind, g.item_steam_id)
-                       JOIN user_games ug ON ug.user_id = w.user_id AND ug.app_id = i.app_id
-                       WHERE NOT i.is_dlc)::int AS with_status`.execute(db).then((r) => r.rows[0]!),
-        workerTables(db, now),
-        steamgiftsDays(db, now),
-    ]);
+// Graphile's queue, schedules and failed syncs; null before the worker has ever run
+async function worker(db: Database, now: number) {
+    const {rows} = await sql<{ok: boolean}>`SELECT to_regclass('graphile_worker.jobs') IS NOT NULL AS ok`.execute(db);
+    if (!rows[0]?.ok) {
+        return null;
+    }
+    const tasks = await db.selectFrom('graphile_worker.jobs')
+        .select((eb) => {
+            const ready = eb.and([eb('locked_at', 'is', null), eb('attempts', '<', eb.ref('max_attempts'))]);
+            return [
+                'task_identifier as task',
+                eb.fn.countAll<number>().filterWhere(ready).as('queued'),
+                eb.fn.countAll<number>().filterWhere('locked_at', 'is not', null).as('running'),
+                eb.fn.countAll<number>()
+                    .filterWhere((f) => f.and([f('locked_at', 'is', null), f('attempts', '>=', f.ref('max_attempts'))])).as('failed'),
+                eb.fn.min('run_at').filterWhere(ready).as('oldest'),
+                eb.fn.countAll<number>()
+                    .filterWhere((f) => f.and([ready, f('run_at', '<', new Date(now - STALLED_AFTER_MS))])).as('stale'),
+            ];
+        })
+        .groupBy('task_identifier')
+        .orderBy('task_identifier')
+        .execute();
 
-    const jobs = worker?.jobs ?? [];
-    const oldest = jobs.map((job) => job.oldest).filter((date): date is Date => date !== null);
-    const state = !worker ? 'unknown'
-        : jobs.some((job) => job.running > 0) ? 'working'
-            : jobs.some((job) => job.stale > 0) ? 'stalled' : 'idle';
+    // sync jobs have a single attempt; a failed one stays, keyed 'sync-user:<user id>', with its error
+    const failedJobs = await db.selectFrom('graphile_worker.jobs')
+        .select(['key', 'last_error', 'updated_at'])
+        .where('task_identifier', '=', TASK.syncUser)
+        .where('locked_at', 'is', null)
+        .where((eb) => eb('attempts', '>=', eb.ref('max_attempts')))
+        .orderBy('updated_at', 'desc')
+        .limit(FAILED_SYNCS_SHOWN)
+        .execute();
+    const userIds = failedJobs.map((job) => Number(job.key?.split(':')[1])).filter(Number.isInteger);
+    const failedUsers = userIds.length
+        ? await db.selectFrom('users').select(['id', 'steam_id', 'display_name']).where('id', 'in', userIds).execute()
+        : [];
+    const usersById = new Map(failedUsers.map((user) => [user.id, user]));
+    const failedSyncs = failedJobs.flatMap((job) => {
+        const user = usersById.get(Number(job.key?.split(':')[1]));
+        return user ? [{steam_id: user.steam_id, display_name: user.display_name, message: job.last_error, at: iso(job.updated_at)}] : [];
+    });
+
+    const runs = await db.selectFrom('graphile_worker._private_known_crontabs').select(['identifier', 'last_execution']).execute();
+    return {tasks, failedSyncs, runs: new Map(runs.map((run) => [run.identifier, run.last_execution]))};
+}
+
+export async function adminOverview(db: Database, now: number): Promise<AdminOverview> {
+    const [counts, totals, days, queue] = await Promise.all([users(db, now), data(db), steamgiftsDays(db, now), worker(db, now)]);
+    const {linked, notCrawled, pending, notFound, ...userCounts} = counts;
+
+    const tasks = queue?.tasks ?? [];
+    const oldest = tasks.map((task) => task.oldest).filter((date) => date !== null).map((date) => new Date(date).getTime());
+    const state = !queue ? 'unknown'
+        : tasks.some((task) => task.running > 0) ? 'working'
+            : tasks.some((task) => task.stale > 0) ? 'stalled' : 'idle';
 
     return {
         generated_at: new Date(now).toISOString(),
-        users,
-        steamgifts: {...steamgifts, today: days.at(-1)!.requests, days},
-        data: {
-            giveaways: data.giveaways,
-            wins: data.wins - data.dlc_wins,
-            dlc_wins: data.dlc_wins,
-            invite_only: data.invite_only,
-            with_status: data.with_status,
-        },
+        users: userCounts,
+        steamgifts: {linked, notCrawled, pending, notFound, today: days.at(-1)!.requests, days},
+        data: totals,
         worker: {
             state,
-            tasks: jobs.map(({task, queued, running, failed}) => ({task, queued, running, failed})),
-            oldest_queued_at: oldest.length ? iso(new Date(Math.min(...oldest.map((d) => new Date(d).getTime())))) : null,
+            tasks: tasks.map(({task, queued, running, failed}) => ({task, queued, running, failed})),
+            oldest_queued_at: oldest.length ? iso(new Date(Math.min(...oldest))) : null,
             schedules: parseCrontab(crontab).map((item) => ({
                 task: item.task,
                 period: (item.payload as {period?: string} | undefined)?.period ?? null,
-                last_run_at: iso(worker?.runs.get(item.identifier)),
+                last_run_at: iso(queue?.runs.get(item.identifier)),
                 next_run_at: nextRun(item.match, now),
             })),
         },
-        failed_syncs: (worker?.failedSyncs ?? []).map((row) => ({...row, at: iso(row.at)})),
+        failed_syncs: queue?.failedSyncs ?? [],
     };
 }
 
-// every user with what the admin needs to see at a glance; most recently seen first
+// every user, most recently seen first
 export async function adminUsers(db: Database): Promise<AdminUser[]> {
     const rows = await db.selectFrom('users as u')
         .select((eb) => [
@@ -132,39 +158,19 @@ export async function adminUsers(db: Database): Promise<AdminUser[]> {
                 .innerJoin('giveaways as g', 'g.code', 'w.giveaway_code')
                 .innerJoin('steam_items as i', (join) =>
                     join.onRef('i.kind', '=', 'g.item_kind').onRef('i.steam_id', '=', 'g.item_steam_id'))
-                .whereRef('w.user_id', '=', 'u.id').where('i.is_dlc', '=', false)
-                .select(sql<number>`count(*)::int`.as('n')).as('wins'),
+                .whereRef('w.user_id', '=', 'u.id')
+                .where('i.is_dlc', '=', false)
+                .select((sub) => sub.fn.countAll<number>().as('n'))
+                .as('wins'),
         ])
-        .orderBy(sql`u.last_seen_at DESC NULLS LAST`)
+        .orderBy((eb) => eb.ref('u.last_seen_at'), (ob) => ob.desc().nullsLast())
         .orderBy('u.id')
         .execute();
     return rows.map((row) => ({
         ...row,
-        sg_state: row.sg_state as SteamgiftsState,
-        status_source: row.status_source as StatusSource,
         wins: row.wins ?? 0,
         created_at: row.created_at.toISOString(),
         last_seen_at: iso(row.last_seen_at),
         crawled_at: iso(row.crawled_at),
     }));
-}
-
-// the admin API; 404 for everyone who isn't an admin, as if it didn't exist
-export function adminRouter(db: Database, adminSteamIds: readonly string[], now: () => number): express.Router {
-    const admins = new Set(adminSteamIds);
-    const router = express.Router();
-    router.use('/admin', (req: Request, res: Response, next: NextFunction) => {
-        if (!req.user || !admins.has(req.user.steam_id)) {
-            res.status(404).json({error: 'not found'});
-            return;
-        }
-        next();
-    });
-    router.get('/admin/overview', async (req, res) => {
-        res.json(await adminOverview(db, now()));
-    });
-    router.get('/admin/users', async (req, res) => {
-        res.json(await adminUsers(db));
-    });
-    return router;
 }

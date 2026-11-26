@@ -1,8 +1,8 @@
 import request from 'supertest';
 import {afterAll, beforeEach, describe, expect, it} from 'vitest';
 
-import {createApp} from '../src/app.ts';
-import {RETURN_PATH, safeReturnTo} from '../src/auth.ts';
+import {createApp} from '../src/http/app.ts';
+import {RETURN_PATH, safeReturnTo} from '../src/http/routes/auth.ts';
 import {testDatabase, truncateAll} from './db.ts';
 import {appOptions, fakeSteam, jobRecorder, PUBLIC_URL, STEAM_OPENID_URL} from './fake-steam.ts';
 

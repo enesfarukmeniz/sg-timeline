@@ -3,6 +3,7 @@
  * Please do not edit it manually.
  */
 
+import type { GameStatus, ItemKind, PeriodName, StatusSource, SteamgiftsState } from "../shared/api.ts";
 import type { ColumnType } from "kysely";
 
 export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
@@ -17,7 +18,7 @@ export interface Giveaways {
   creator_name: string;
   creator_profile_url: string;
   ended_at: Timestamp;
-  item_kind: string;
+  item_kind: ItemKind;
   item_steam_id: number;
   level: Generated<number>;
   types: Generated<string[]>;
@@ -36,7 +37,7 @@ export interface Statistics {
   backlog: Generated<number>;
   beaten: Generated<number>;
   blacklisted: Generated<number>;
-  period: string;
+  period: PeriodName;
   statistics_date: string;
   user_id: number;
   win: Generated<number>;
@@ -52,7 +53,7 @@ export interface SteamItems {
   dlc_checked_at: Timestamp | null;
   image_url: string | null;
   is_dlc: Generated<boolean>;
-  kind: string;
+  kind: ItemKind;
   name: string | null;
   steam_id: number;
   store_url: string;
@@ -61,7 +62,7 @@ export interface SteamItems {
 export interface UserGames {
   app_id: number;
   playtime: Generated<number>;
-  status: string;
+  status: GameStatus;
   synced_at: Generated<Timestamp>;
   user_id: number;
 }
@@ -76,9 +77,9 @@ export interface Users {
   last_login_at: Timestamp | null;
   last_seen_at: Timestamp | null;
   sg_checked_at: Timestamp | null;
-  sg_state: Generated<string>;
+  sg_state: Generated<SteamgiftsState>;
   sg_username: string | null;
-  status_source: Generated<string>;
+  status_source: Generated<StatusSource>;
   steam_id: string;
 }
 

@@ -1,10 +1,10 @@
 import {sql} from 'kysely';
-import pg from 'pg';
 import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
-import {type ParsedGiveaway, type ParsedPage, type SteamgiftsClient, SteamgiftsHttpError} from '../src/steamgifts.ts';
-import {codeFor, syncSteamgifts} from '../src/sync/steamgifts-sync.ts';
-import type {BlaeoClient, BlaeoGame} from '../src/blaeo.ts';
+import {type ParsedGiveaway, type ParsedPage, type SteamgiftsClient, SteamgiftsHttpError} from '../src/clients/steamgifts.ts';
+import {codeFor, syncSteamgifts} from '../src/sync/steamgifts.ts';
+import type {BlaeoClient, BlaeoGame} from '../src/clients/blaeo.ts';
+import {createSteamlibDatabase, type SteamlibDatabase} from '../src/clients/steamlib.ts';
 import {syncStatuses} from '../src/sync/statuses.ts';
 import {createTaskList} from '../src/worker/tasks.ts';
 import {TEST_DATABASE_URL, testDatabase, truncateAll} from './db.ts';
@@ -117,7 +117,7 @@ describe('syncSteamgifts', () => {
         expect(await db.selectFrom('user_wins').select('user_id').where('giveaway_code', '=', hiddenRows[0]!.code).orderBy('user_id').execute())
             .toEqual([{user_id: 1}, {user_id: 2}]);
 
-        // stored earlier with its link (as the old signed-in crawler did): the hidden row is the same win
+        // stored earlier with its link: the same win as the row without one
         await db.updateTable('users').set({crawled_at: null}).where('id', '=', 1).execute();
         const linked = giveaway('REAL1', 5, '2026-11-20T10:00:00Z');
         const known = {...linked, code: null, url: null};
@@ -202,23 +202,26 @@ describe('syncStatuses', () => {
     const NAME = 'sg_timeline_steamlib_test';
     const url = new URL(TEST_DATABASE_URL);
     url.pathname = `/${NAME}`;
-    let steamlib: pg.Pool;
+    let steamlib: SteamlibDatabase;
 
     beforeAll(async () => {
         await sql`DROP DATABASE IF EXISTS ${sql.id(NAME)} WITH (FORCE)`.execute(db);
         await sql`CREATE DATABASE ${sql.id(NAME)}`.execute(db);
-        steamlib = new pg.Pool({connectionString: url.toString()});
-        await steamlib.query(`
-            CREATE TABLE users (id integer PRIMARY KEY, steam_id text NOT NULL);
-            CREATE TABLE user_games (user_id integer, app_id integer, status text, playtime_minutes integer);
-            INSERT INTO users VALUES (10, '${ALICE}');
-            INSERT INTO user_games VALUES (10, 5, 'FINISHED', 120), (10, 3, 'WONT_PLAY', 7), (10, 1, 'PLAYING', 1),
-                                          (10, 99, 'PLAYED', 50), (10, 1234, 'PLAYED', 9);
-        `);
+        steamlib = createSteamlibDatabase(url.toString());
+        await sql`CREATE TABLE users (id integer PRIMARY KEY, steam_id text NOT NULL)`.execute(steamlib);
+        await sql`CREATE TABLE user_games (user_id integer, app_id integer, status text, playtime_minutes integer)`.execute(steamlib);
+        await steamlib.insertInto('users').values({id: 10, steam_id: ALICE}).execute();
+        await steamlib.insertInto('user_games').values([
+            {user_id: 10, app_id: 5, status: 'FINISHED', playtime_minutes: 120},
+            {user_id: 10, app_id: 3, status: 'WONT_PLAY', playtime_minutes: 7},
+            {user_id: 10, app_id: 1, status: 'PLAYING', playtime_minutes: 1},
+            {user_id: 10, app_id: 99, status: 'PLAYED', playtime_minutes: 50},
+            {user_id: 10, app_id: 1234, status: 'PLAYED', playtime_minutes: 9},
+        ]).execute();
     });
 
     afterAll(async () => {
-        await steamlib.end();
+        await steamlib.destroy();
         await sql`DROP DATABASE IF EXISTS ${sql.id(NAME)} WITH (FORCE)`.execute(db);
     });
 

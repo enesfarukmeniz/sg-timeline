@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, reactive, ref, watch, type Directive} from 'vue';
 
-import type {GameStatus, Win} from '../../src/api-types.ts';
+import type {GameStatus, Win} from '../../src/shared/api.ts';
 import {fetchJson} from '../api.ts';
 import dayjs from '../dates.ts';
 
@@ -60,8 +60,7 @@ const events = computed(() => {
     return reversed.value ? visible.reverse() : visible;
 });
 
-// Badges and panels fade/bounce in when a quarter of them is on screen and hide again once they
-// leave it, like angular-scroll-animate did.
+// badges and panels animate in when a quarter of them is on screen, and reset once they leave it
 const revealed = reactive<Record<string, boolean>>({});
 const observer = new IntersectionObserver((entries) => {
     for (const entry of entries) {

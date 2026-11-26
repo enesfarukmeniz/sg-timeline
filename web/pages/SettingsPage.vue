@@ -3,14 +3,11 @@ import '@fontsource/barlow-condensed/600.css';
 import '@fontsource-variable/inter/index.css';
 import {computed, onBeforeUnmount, ref} from 'vue';
 
-import type {StatusSource} from '../../src/api-types.ts';
+import type {StatusSource} from '../../src/shared/api.ts';
 import {sendJson} from '../api.ts';
 import {confirm} from '../confirm.ts';
 import ThemeSwitch from '../components/ThemeSwitch.vue';
 import {loadSession, session, signIn, signOut, signOutEverywhere} from '../session.ts';
-
-// `/settings`: the theme (for everyone), and for a signed-in user their profile's privacy, their
-// sessions and the account itself. Laid out like steamlib's settings page.
 
 void loadSession();
 
@@ -18,7 +15,7 @@ const me = computed(() => session.me);
 const profilePath = computed(() => (me.value ? `/u/${me.value.steam_id}` : ''));
 const saving = ref(false);
 
-// short notices at the bottom of the page, like steamlib's
+// short notices at the bottom of the page
 const notice = ref<{text: string; error: boolean} | null>(null);
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 function notify(text: string, error = false) {
@@ -193,7 +190,7 @@ async function deleteAccount() {
     flex-direction: column;
     gap: 14px;
     width: 100%;
-    max-width: 672px; /* steamlib: 48rem on a 14 px base */
+    max-width: 672px;
     margin: 0 auto;
     padding: 21px;
     font-family: 'Inter Variable', 'Helvetica Neue', Helvetica, Arial, sans-serif;

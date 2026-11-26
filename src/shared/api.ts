@@ -1,4 +1,5 @@
-// Response types of the HTTP API, shared with the frontend (web/).
+// Types of the HTTP API, shared by the server and the frontend (web/), and the value sets the
+// database columns use (see .kysely-codegenrc.json).
 
 export const GAME_STATUSES = ['beaten', 'blacklisted', 'backlog', 'active'] as const;
 export type GameStatus = (typeof GAME_STATUSES)[number];
@@ -7,6 +8,8 @@ export const PERIOD_NAMES = ['weekly', 'monthly', 'yearly'] as const;
 export type PeriodName = (typeof PERIOD_NAMES)[number];
 
 export type SteamgiftsState = 'pending' | 'linked' | 'not_found';
+
+export type ItemKind = 'app' | 'sub';
 
 export interface UserProfile {
     steam_id: string;

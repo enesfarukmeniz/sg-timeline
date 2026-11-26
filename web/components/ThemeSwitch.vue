@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import {setThemePreference, themePreference, type ThemePreference} from '../theme.ts';
 
-// System / Light / Dark, available to everyone, remembered in the browser (as in steamlib)
 const OPTIONS: {value: ThemePreference; label: string; icon: string}[] = [
     {value: 'system', label: 'System theme', icon: 'fa-desktop'},
     {value: 'light', label: 'Light theme', icon: 'fa-sun-o'},

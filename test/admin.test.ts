@@ -4,7 +4,7 @@ import {sql} from 'kysely';
 import request from 'supertest';
 import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
-import {createApp} from '../src/app.ts';
+import {createApp} from '../src/http/app.ts';
 import {countSteamgiftsRequest} from '../src/sync/request-counter.ts';
 import {TEST_DATABASE_URL, testDatabase, truncateAll} from './db.ts';
 import {appOptions, fakeSteam} from './fake-steam.ts';

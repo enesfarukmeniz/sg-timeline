@@ -1,4 +1,4 @@
-import type {PlayerSummary, SteamClient} from '../src/steam.ts';
+import type {PlayerSummary, SteamClient} from '../src/clients/steam.ts';
 import type {AddJob} from '../src/worker/tasks.ts';
 
 export const PUBLIC_URL = 'http://sg.test';

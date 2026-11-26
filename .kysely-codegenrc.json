@@ -1,0 +1,24 @@
+{
+  "dialect": "postgres",
+  "outFile": "src/db/types.generated.ts",
+  "includePattern": "public.*",
+  "excludePattern": "public.kysely_*",
+  "dateParser": "string",
+  "customImports": {
+    "GameStatus": "../shared/api.ts",
+    "ItemKind": "../shared/api.ts",
+    "PeriodName": "../shared/api.ts",
+    "StatusSource": "../shared/api.ts",
+    "SteamgiftsState": "../shared/api.ts"
+  },
+  "overrides": {
+    "columns": {
+      "users.sg_state": "Generated<SteamgiftsState>",
+      "users.status_source": "Generated<StatusSource>",
+      "user_games.status": "GameStatus",
+      "statistics.period": "PeriodName",
+      "steam_items.kind": "ItemKind",
+      "giveaways.item_kind": "ItemKind"
+    }
+  }
+}

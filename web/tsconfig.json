@@ -23,6 +23,6 @@
   "include": [
     "**/*.ts",
     "**/*.vue",
-    "../src/api-types.ts"
+    "../src/shared/api.ts"
   ]
 }

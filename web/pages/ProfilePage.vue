@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, ref, watch} from 'vue';
 
-import type {UserProfile} from '../../src/api-types.ts';
+import type {UserProfile} from '../../src/shared/api.ts';
 import {ApiError, fetchJson} from '../api.ts';
 import {currentProfile} from '../current-profile.ts';
 import GameTimeline from '../components/GameTimeline.vue';

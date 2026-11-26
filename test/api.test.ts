@@ -1,7 +1,7 @@
 import request from 'supertest';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 
-import {createApp} from '../src/app.ts';
+import {createApp} from '../src/http/app.ts';
 import {PERIODS, periodStart} from '../src/statistics.ts';
 import {testDatabase, truncateAll} from './db.ts';
 import {appOptions, fakeSteam} from './fake-steam.ts';

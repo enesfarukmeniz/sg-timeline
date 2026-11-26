@@ -1,15 +1,14 @@
-import {createHash, randomBytes} from 'node:crypto';
-import express, {type NextFunction, type Request, type Response} from 'express';
+// Sign-in with Steam (OpenID 2.0) and sign-out.
+import {randomBytes} from 'node:crypto';
+import express, {type CookieOptions} from 'express';
 
-import type {Database} from './db/database.ts';
-import type {SteamClient} from './steam.ts';
-import {addSyncUserJob, type AddJob} from './worker/tasks.ts';
+import type {SteamClient} from '../../clients/steam.ts';
+import type {Database} from '../../db/database.ts';
+import {addSyncUserJob, type AddJob} from '../../worker/tasks.ts';
+import {cookie, currentUser, requireUser, type Sessions} from '../sessions.ts';
 
-const SESSION_COOKIE = 'sg_session';
 const LOGIN_COOKIE = 'sg_login'; // state and return path while the browser is at Steam
-const SESSION_DAYS = 30;
 const LOGIN_MINUTES = 10;
-const LAST_SEEN_EVERY_MS = 10 * 60 * 1000; // users.last_seen_at is refreshed at most this often
 
 const OPENID_NS = 'http://specs.openid.net/auth/2.0';
 const IDENTIFIER_SELECT = 'http://specs.openid.net/auth/2.0/identifier_select';
@@ -18,29 +17,18 @@ const NONCE_MAX_AGE_MS = 5 * 60 * 1000;
 const NONCE_MAX_SKEW_MS = 60 * 1000;
 export const RETURN_PATH = '/api/auth/steam/return';
 
-export interface CurrentUser {
-    id: number;
-    steam_id: string;
-}
-
-declare module 'express-serve-static-core' {
-    interface Request {
-        user?: CurrentUser;
-    }
-}
-
-export interface AuthOptions {
+export interface AuthRouteOptions {
     db: Database;
+    sessions: Sessions;
+    cookieOptions: CookieOptions;
     steam: SteamClient;
     addJob: AddJob;
     publicUrl: string;
     steamOpenIdUrl: string;
-    now?: () => number;
+    now: () => number;
 }
 
-const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
-
-// Only same-origin app paths are allowed as a return target; anything else becomes the start page.
+// only same-origin app paths are allowed as a return target; anything else becomes the start page
 export function safeReturnTo(value: unknown, publicUrl: string): string {
     if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || /[\\\u0000-\u001f]/.test(value)) {
         return '/';
@@ -62,61 +50,10 @@ function nonceTime(nonce: string): number {
     return match?.[1] ? Date.parse(match[1]) : NaN;
 }
 
-export function createAuth({db, steam, addJob, publicUrl, steamOpenIdUrl, now = Date.now}: AuthOptions) {
-    const secure = publicUrl.startsWith('https://');
-    const cookieOptions = {httpOnly: true, secure, sameSite: 'lax' as const, path: '/'};
-
-    // reads the session cookie; sets req.user for a valid, unexpired session
-    async function session(req: Request, res: Response, next: NextFunction) {
-        const token = (req.cookies as Record<string, string | undefined>)[SESSION_COOKIE];
-        if (token) {
-            const row = await db.selectFrom('sessions')
-                .innerJoin('users', 'users.id', 'sessions.user_id')
-                .select(['users.id', 'users.steam_id', 'users.last_seen_at'])
-                .where('sessions.token_hash', '=', hashToken(token))
-                .where('sessions.expires_at', '>', new Date(now()))
-                .executeTakeFirst();
-            if (row) {
-                req.user = {id: row.id, steam_id: row.steam_id};
-                if (!row.last_seen_at || now() - row.last_seen_at.getTime() > LAST_SEEN_EVERY_MS) {
-                    await db.updateTable('users').set({last_seen_at: new Date(now())}).where('id', '=', row.id).execute();
-                }
-            } else {
-                res.clearCookie(SESSION_COOKIE, cookieOptions);
-            }
-        }
-        next();
-    }
-
-    // state-changing requests from another site are refused (on top of SameSite=Lax cookies)
-    function sameOrigin(req: Request, res: Response, next: NextFunction) {
-        const origin = req.get('origin');
-        if (req.method !== 'GET' && req.method !== 'HEAD' && origin && origin !== new URL(publicUrl).origin) {
-            res.status(403).json({error: 'cross-origin request'});
-            return;
-        }
-        next();
-    }
-
-    async function startSession(res: Response, userId: number) {
-        const token = randomBytes(32).toString('base64url');
-        const expiresAt = new Date(now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
-        await db.insertInto('sessions').values({token_hash: hashToken(token), user_id: userId, expires_at: expiresAt}).execute();
-        await db.deleteFrom('sessions').where('user_id', '=', userId).where('expires_at', '<=', new Date(now())).execute();
-        res.cookie(SESSION_COOKIE, token, {...cookieOptions, expires: expiresAt});
-    }
-
-    async function endSession(req: Request, res: Response) {
-        const token = (req.cookies as Record<string, string | undefined>)[SESSION_COOKIE];
-        if (token) {
-            await db.deleteFrom('sessions').where('token_hash', '=', hashToken(token)).execute();
-        }
-        res.clearCookie(SESSION_COOKIE, cookieOptions);
-    }
-
+export function authRoutes({db, sessions, cookieOptions, steam, addJob, publicUrl, steamOpenIdUrl, now}: AuthRouteOptions) {
     // first login creates the user; every login refreshes name and avatar
     async function recordLogin(steamId: string) {
-        const summary = await steam.getPlayerSummary(steamId).catch((error) => {
+        const summary = await steam.getPlayerSummary(steamId).catch((error: Error) => {
             console.warn(`could not read the steam profile of ${steamId}: ${error.message}`);
             return null;
         });
@@ -132,8 +69,7 @@ export function createAuth({db, steam, addJob, publicUrl, steamOpenIdUrl, now = 
             .returning(['id', 'sg_state', 'crawled_at'])
             .executeTakeFirstOrThrow();
 
-        // a new user (or one whose steamgifts account was not found or not read yet) is synced
-        // right away by the worker, instead of waiting for the night
+        // users not synced yet are synced right away instead of at night
         if (user.sg_state !== 'linked' || !user.crawled_at) {
             await addSyncUserJob(addJob, user.id).catch((error: Error) => {
                 console.error(`could not queue a sync for user ${user.id}: ${error.message}`);
@@ -144,7 +80,7 @@ export function createAuth({db, steam, addJob, publicUrl, steamOpenIdUrl, now = 
 
     const router = express.Router();
 
-    // start: remember a random state and where to come back to, then send the browser to Steam
+    // remember a random state and where to come back to, then send the browser to Steam
     router.get('/auth/steam', (req, res) => {
         const state = randomBytes(24).toString('base64url');
         const returnTo = safeReturnTo(req.query.returnTo, publicUrl);
@@ -162,11 +98,11 @@ export function createAuth({db, steam, addJob, publicUrl, steamOpenIdUrl, now = 
         res.redirect(302, url.toString());
     });
 
-    // return from Steam: accept the answer only if every check passes
+    // the answer from Steam is accepted only if every check passes
     router.get('/auth/steam/return', async (req, res) => {
         let login: {state?: unknown; returnTo?: unknown} | null = null;
         try {
-            login = JSON.parse((req.cookies as Record<string, string | undefined>)[LOGIN_COOKIE] ?? 'null');
+            login = JSON.parse(cookie(req, LOGIN_COOKIE) ?? 'null');
         } catch {
             // a broken cookie fails the state check below
         }
@@ -192,29 +128,19 @@ export function createAuth({db, steam, addJob, publicUrl, steamOpenIdUrl, now = 
         if (!(now() - issued <= NONCE_MAX_AGE_MS && issued - now() <= NONCE_MAX_SKEW_MS)) return fail('openid.response_nonce is too old or invalid');
         if (!(await steam.verifyOpenIdAssertion(params))) return fail('Steam did not confirm the assertion');
 
-        await startSession(res, await recordLogin(steamId));
+        await sessions.start(res, await recordLogin(steamId));
         res.redirect(302, returnTo === '/' ? `/u/${steamId}` : returnTo);
     });
 
     router.post('/auth/logout', async (req, res) => {
-        await endSession(req, res);
+        await sessions.end(req, res);
         res.status(204).end();
     });
 
-    // ends every session of the user, on every device
     router.post('/auth/logout-everywhere', requireUser, async (req, res) => {
-        await db.deleteFrom('sessions').where('user_id', '=', req.user!.id).execute();
-        res.clearCookie(SESSION_COOKIE, cookieOptions);
+        await sessions.endAll(res, currentUser(req).id);
         res.status(204).end();
     });
 
-    return {session, sameOrigin, router, endSession};
-}
-
-export function requireUser(req: Request, res: Response, next: NextFunction) {
-    if (!req.user) {
-        res.status(401).json({error: 'sign in first'});
-        return;
-    }
-    next();
+    return router;
 }

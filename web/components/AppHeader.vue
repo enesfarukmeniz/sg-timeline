@@ -5,10 +5,6 @@ import {onMounted} from 'vue';
 import {currentProfile} from '../current-profile.ts';
 import {loadSession, session, signIn, signOut} from '../session.ts';
 
-// The bar across the top, like steamlib's: word mark and whose timeline is shown (with their Steam
-// and steamgifts links) on the left; the account on the right (own timeline, admin, settings,
-// log out; or sign in).
-
 onMounted(() => void loadSession());
 </script>
 

@@ -1,14 +1,9 @@
-// Manual sync, the same work the worker does: steamgifts account, won giveaways and statuses.
-// usage: node src/jobs/sync.ts [steamid64]   (no id: every user the nightly sync would take)
-// Don't run it while the worker is syncing: steamgifts should see one request stream at a time.
-import pg from 'pg';
-
-import {isDlc} from '../steam.ts';
-import {countingSteamgiftsClient, steamgiftsClient} from '../steamgifts.ts';
-import {countSteamgiftsRequest} from '../sync/request-counter.ts';
-import {syncSteamgifts} from '../sync/steamgifts-sync.ts';
+// The worker's sync by hand: steamgifts account, won giveaways and statuses.
+// usage: node dist/jobs/sync.js [steamid64]   (without an id: everyone the nightly sync takes)
+// Not while the worker is syncing: steamgifts should see one request stream at a time.
+import {syncSteamgifts} from '../sync/steamgifts.ts';
 import {describeStatusSync, syncStatuses} from '../sync/statuses.ts';
-import {blaeoClient} from '../blaeo.ts';
+import {createTaskDeps} from '../worker/deps.ts';
 import {run} from './run.ts';
 
 const steamId = process.argv[2];
@@ -17,21 +12,21 @@ await run('sync', async (db, config) => {
     const users = await db.selectFrom('users').select(['id', 'steam_id'])
         .$if(Boolean(steamId), (qb) => qb.where('steam_id', '=', steamId!))
         .$if(!steamId, (qb) => qb.where('sg_state', 'in', ['linked', 'pending']))
-        .orderBy('id').execute();
+        .orderBy('id')
+        .execute();
     if (steamId && !users.length) {
         throw new Error(`no user with steam id ${steamId}`);
     }
-    const steamlib = config.STEAMLIB_DATABASE_URL ? new pg.Pool({connectionString: config.STEAMLIB_DATABASE_URL}) : null;
+    const deps = createTaskDeps(db, config);
     const log = (message: string) => console.log(`  ${message}`);
-    const steamgifts = countingSteamgiftsClient(steamgiftsClient, () => countSteamgiftsRequest(db));
     try {
         for (const user of users) {
-            const result = await syncSteamgifts({db, steamgifts, isDlc, delayMs: config.STEAMGIFTS_DELAY_MS, log}, user.id);
+            const result = await syncSteamgifts({...deps, log}, user.id);
             if (result?.state === 'linked') {
-                log(`${user.steam_id}: ${describeStatusSync(await syncStatuses(db, {steamlib, blaeo: blaeoClient}, user.id))}`);
+                log(`${user.steam_id}: ${describeStatusSync(await syncStatuses(db, deps.statusSources, user.id))}`);
             }
         }
     } finally {
-        await steamlib?.end();
+        await deps.close();
     }
 });

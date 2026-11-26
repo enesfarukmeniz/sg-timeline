@@ -2,7 +2,7 @@ body {
     background-color: aliceblue;
 }
 
-/* the page under the header keeps the original centered width */
+/* the page under the header: centered, fixed width */
 .page-content {
     padding-right: 15px;
     padding-left: 15px;

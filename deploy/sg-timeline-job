@@ -10,4 +10,4 @@ case "$job" in
     sync|statuses|statistics|win-fixer) ;;
     *) sed -n '2,6p' "$0"; exit 2 ;;
 esac
-exec sudo -u sgtimeline bash -c 'set -a; . /etc/sg-timeline.env; set +a; cd /srv/sg-timeline && exec node "src/jobs/$0.ts" "$@"' "$job" "$@"
+exec sudo -u sgtimeline bash -c 'set -a; . /etc/sg-timeline.env; set +a; cd /srv/sg-timeline && exec node "dist/jobs/$0.js" "$@"' "$job" "$@"

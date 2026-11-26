@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import {ref} from 'vue';
 
-// A short notice about the cookies. sg-timeline only uses what it needs to work (the sign-in
-// session, and the login state while at Steam) and keeps the theme choice in local storage: no
-// tracking, nothing optional to consent to, so this informs and is dismissed once per browser.
+// Only cookies the app needs to work (no tracking), so this informs rather than asks for consent;
+// dismissed once per browser.
 
 const STORAGE_KEY = 'sg-timeline.cookie-notice';
 

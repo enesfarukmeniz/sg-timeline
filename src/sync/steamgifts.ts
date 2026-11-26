@@ -1,10 +1,10 @@
-// Reads a user's won giveaways from steamgifts: finds their account once, then crawls.
-// Pages are newest first; after the first full crawl a crawl stops at the first page without
-// new wins, so a normal night costs one request per user.
+// A user's won giveaways from steamgifts: the account is found once from the steam id, then the
+// won pages are read. They are newest first: after the first full read a sync stops at the first
+// page without anything new, so a normal night costs one request per user.
 import {createHash} from 'node:crypto';
 
 import type {Database} from '../db/database.ts';
-import {type ParsedGiveaway, type SteamgiftsClient, SteamgiftsHttpError} from '../steamgifts.ts';
+import {type ParsedGiveaway, type SteamgiftsClient, SteamgiftsHttpError} from '../clients/steamgifts.ts';
 
 export interface SteamgiftsSyncDeps {
     db: Database;
@@ -28,18 +28,7 @@ export async function syncSteamgifts(deps: SteamgiftsSyncDeps, userId: number): 
     if (!user) {
         return null;
     }
-
-    // looks the steamgifts username up by steam id (one request) and stores the answer
-    async function lookUp(): Promise<string | null> {
-        const found = await steamgifts.findUsername(user!.steam_id);
-        await db.updateTable('users')
-            .set({sg_username: found, sg_state: found ? 'linked' : 'not_found', sg_checked_at: new Date()})
-            .where('id', '=', user!.id)
-            .execute();
-        log(`${user!.steam_id}: ${found ? `steamgifts user ${found}` : 'no steamgifts account'}`);
-        await sleep(deps.delayMs);
-        return found;
-    }
+    const lookUp = () => lookUpAccount(deps, user);
 
     let username = user.sg_state === 'linked' ? user.sg_username : null;
     if (!username) {
@@ -53,8 +42,7 @@ export async function syncSteamgifts(deps: SteamgiftsSyncDeps, userId: number): 
     try {
         added = await crawl(deps, user, username);
     } catch (error) {
-        // the stored username may be outdated (renamed on steamgifts): look it up once more, then
-        // try once with the new name. A second failure is not retried.
+        // a 404 may mean a renamed account: one more lookup, one more try with the new name
         if (!(error instanceof SteamgiftsHttpError && error.status === 404) || user.sg_state !== 'linked') {
             throw error;
         }
@@ -74,7 +62,19 @@ export async function syncSteamgifts(deps: SteamgiftsSyncDeps, userId: number): 
     return {state: 'linked', username, added};
 }
 
-// reads the won pages of a username; returns how many wins are new
+// one request; stores whether the account exists and its name
+async function lookUpAccount({db, steamgifts, log, delayMs}: SteamgiftsSyncDeps, user: {id: number; steam_id: string}) {
+    const username = await steamgifts.findUsername(user.steam_id);
+    await db.updateTable('users')
+        .set({sg_username: username, sg_state: username ? 'linked' : 'not_found', sg_checked_at: new Date()})
+        .where('id', '=', user.id)
+        .execute();
+    log(`${user.steam_id}: ${username ? `steamgifts user ${username}` : 'no steamgifts account'}`);
+    await sleep(delayMs);
+    return username;
+}
+
+// reads the won pages; returns how many wins are new
 async function crawl(deps: SteamgiftsSyncDeps, user: {id: number; crawled_at: Date | null}, username: string): Promise<number> {
     let added = 0;
     for (let page = 1; ; page++) {

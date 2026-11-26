@@ -1,11 +1,11 @@
 import type {JobHelpers, TaskList} from 'graphile-worker';
 import {z} from 'zod';
 
-import {PERIOD_NAMES} from '../api-types.ts';
+import type {SteamgiftsClient} from '../clients/steamgifts.ts';
 import type {Database} from '../db/database.ts';
-import type {SteamgiftsClient} from '../steamgifts.ts';
-import {fixWins, storeStatistics} from '../sync/statistics-jobs.ts';
-import {syncSteamgifts} from '../sync/steamgifts-sync.ts';
+import {PERIOD_NAMES} from '../shared/api.ts';
+import {fixWins, storeStatistics} from '../sync/statistics.ts';
+import {syncSteamgifts} from '../sync/steamgifts.ts';
 import {describeStatusSync, type StatusSources, syncStatuses} from '../sync/statuses.ts';
 
 export const TASK = {
@@ -31,19 +31,17 @@ export interface AddJobOptions {
 // Graphile's addJob (from worker utils or task helpers), narrowed to what we use
 export type AddJob = (task: string, payload: unknown, options?: AddJobOptions) => Promise<unknown>;
 
-// one attempt only: a failed sync is not retried (every retry would hit steamgifts again); the
-// next nightly sync picks the user up anyway
+// a single attempt: a retry would hit steamgifts again; the next nightly sync picks the user up
 export function addSyncUserJob(addJob: AddJob, userId: number) {
     return addJob(TASK.syncUser, {userId}, {queueName: STEAMGIFTS_QUEUE, jobKey: `${TASK.syncUser}:${userId}`, maxAttempts: 1});
 }
 
-// statuses only (after the user picks another source): no steamgifts request
+// statuses only, after the user picks another source: no steamgifts request
 export function addSyncStatusesJob(addJob: AddJob, userId: number) {
     return addJob(TASK.syncStatuses, {userId}, {jobKey: `${TASK.syncStatuses}:${userId}`, maxAttempts: 1});
 }
 
-// Scheduled tasks in Graphile Worker's crontab format, in UTC. `fill` runs a missed schedule once
-// when the worker comes back within that window.
+// in UTC; `fill` runs a missed schedule once when the worker is back within that window
 const period = (name: string) => `{"period":"${name}"}`;
 export const crontab = [
     `0 1 * * * ${TASK.nightlySync} ?fill=1d`,
@@ -67,7 +65,7 @@ const periodPayload = z.object({period: z.enum(PERIOD_NAMES)});
 export function createTaskList(deps: TaskDeps): TaskList {
     const {db} = deps;
     return {
-        // steamgifts account, won giveaways, then statuses of one user
+        // steamgifts account, won giveaways, then statuses
         async [TASK.syncUser](payload: unknown, helpers: JobHelpers) {
             const {userId} = userPayload.parse(payload);
             const log = (message: string) => helpers.logger.info(message);
@@ -85,7 +83,7 @@ export function createTaskList(deps: TaskDeps): TaskList {
             }
         },
 
-        // queues a sync for every user that has (or may have) a steamgifts account
+        // a sync for every user that has, or may have, a steamgifts account
         async [TASK.nightlySync](payload: unknown, helpers: JobHelpers) {
             const recheck = new Date(Date.now() - NOT_FOUND_RECHECK_DAYS * 24 * 60 * 60 * 1000);
             const users = await db.selectFrom('users').select('id')

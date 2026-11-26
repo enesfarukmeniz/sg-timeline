@@ -1,6 +1,6 @@
 import {reactive} from 'vue';
 
-import type {Me} from '../src/api-types.ts';
+import type {Me} from '../src/shared/api.ts';
 import {ApiError, fetchJson, sendJson} from './api.ts';
 
 // the signed-in user (null: signed out), loaded once at start

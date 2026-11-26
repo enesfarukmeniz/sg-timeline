@@ -5,7 +5,7 @@ import {type ChartDataset, type TooltipItem,
     LineController, LineElement, PointElement, Title, Tooltip,
 } from 'chart.js';
 
-import type {StatisticsRow} from '../../src/api-types.ts';
+import type {StatisticsRow} from '../../src/shared/api.ts';
 import {theme, type ThemeName} from '../theme.ts';
 
 Chart.register(BarController, BarElement, CategoryScale, Filler, Legend, LinearScale,
@@ -13,10 +13,7 @@ Chart.register(BarController, BarElement, CategoryScale, Filler, Legend, LinearS
 
 type Count = 'win' | 'beaten' | 'blacklisted' | 'backlog' | 'active';
 
-// chart colors that change with the theme. The wins line is black with white points and a light
-// area under it on the light page (as in the original app), white on the dark one.
-// Status colors per theme: light keeps the original Bootstrap ones; dark uses the steps validated
-// for the dark page (see web/styles/dark.css). Hover is a lighter step of the same hue.
+// per theme; a bar's hover color is a lighter step of the same hue
 interface Palette {
     text: string;
     grid: string;
@@ -34,8 +31,7 @@ const PALETTE: Record<ThemeName, Palette> = {
     },
     dark: {
         text: '#a0a6ae', grid: 'rgba(255, 255, 255, 0.08)', wins: '#eceef1', winsPoint: '#23262b', winsFill: null, pointHover: '#23262b',
-        // calmer than the badges: lower chroma and lightness, still through the palette validator
-        // (colorblind separation 9.2 dE); legend and tooltips carry the names
+        // calmer than the badges, still colorblind-safe
         bars: {beaten: ['#539156', '#64a867'], blacklisted: ['#a03f3c', '#b8504c'], backlog: ['#3a6aa7', '#4b7fbf'], active: ['#a67628', '#be8a36']},
     },
 };
@@ -105,7 +101,7 @@ function draw() {
                     labels: {
                         color: colors.text,
                         boxWidth: 40,
-                        // plain boxes without border, like the old chart
+                        // plain boxes, no border
                         generateLabels: (chart) => Chart.defaults.plugins.legend.labels.generateLabels(chart)
                             .map((item) => ({...item, lineWidth: 0})),
                     },

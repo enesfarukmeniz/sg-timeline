@@ -20,7 +20,7 @@ npm run -s build
 set -a; . /etc/sg-timeline.env; set +a
 # the state before this deploy's migrations; only the last one is kept
 pg_dump --no-owner -d sg_timeline -f /var/backups/sg-timeline/before-deploy.sql
-node src/db/migrate.ts
+node dist/db/migrate.js
 
 sudo -n /usr/bin/systemctl restart sg-timeline-web
 if systemctl is-active -q sg-timeline-worker; then

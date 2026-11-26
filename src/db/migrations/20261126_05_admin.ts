@@ -1,21 +1,16 @@
 import {type Kysely, sql} from 'kysely';
 
-// For the admin page: when users were last seen, and how many requests went to steamgifts per day.
+// For the admin page: when users were last seen, and requests to steamgifts per UTC day.
 export async function up(db: Kysely<any>): Promise<void> {
-    await sql`
-        ALTER TABLE users ADD COLUMN last_seen_at timestamptz;
-        UPDATE users SET last_seen_at = last_login_at;
-
-        CREATE TABLE steamgifts_requests (
-            day      date    PRIMARY KEY, -- UTC
-            requests integer NOT NULL DEFAULT 0
-        );
-    `.execute(db);
+    await db.schema.alterTable('users').addColumn('last_seen_at', 'timestamptz').execute();
+    await db.updateTable('users').set({last_seen_at: sql`last_login_at`}).execute();
+    await db.schema.createTable('steamgifts_requests')
+        .addColumn('day', 'date', (col) => col.primaryKey())
+        .addColumn('requests', 'integer', (col) => col.notNull().defaultTo(0))
+        .execute();
 }
 
 export async function down(db: Kysely<any>): Promise<void> {
-    await sql`
-        DROP TABLE steamgifts_requests;
-        ALTER TABLE users DROP COLUMN last_seen_at;
-    `.execute(db);
+    await db.schema.dropTable('steamgifts_requests').execute();
+    await db.schema.alterTable('users').dropColumn('last_seen_at').execute();
 }

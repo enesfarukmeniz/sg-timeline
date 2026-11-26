@@ -3,13 +3,10 @@ import '@fontsource/barlow-condensed/600.css';
 import '@fontsource-variable/inter/index.css';
 import {computed, onMounted, ref, watch} from 'vue';
 
-import type {AdminOverview, AdminUser} from '../../src/api-types.ts';
+import type {AdminOverview, AdminUser} from '../../src/shared/api.ts';
 import {fetchJson} from '../api.ts';
 import dayjs from '../dates.ts';
 import {loadSession, session} from '../session.ts';
-
-// `/admin`: a few numbers about users, steamgifts, the data and the worker (admins only; a "page
-// not found" for everyone else). Read-only: nothing here sends requests to steamgifts.
 
 const props = defineProps<{tab: 'overview' | 'users'}>();
 
@@ -273,7 +270,7 @@ const statusShare = computed(() => {
     flex-direction: column;
     gap: 14px;
     width: 100%;
-    max-width: 1120px; /* steamlib: 80rem on a 14 px base */
+    max-width: 1120px;
     margin: 0 auto;
     padding: 21px;
     font-family: 'Inter Variable', 'Helvetica Neue', Helvetica, Arial, sans-serif;

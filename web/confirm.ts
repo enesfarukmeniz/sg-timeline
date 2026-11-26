@@ -1,7 +1,7 @@
 import {shallowRef} from 'vue';
 
-// A confirmation dialog like steamlib's: `await confirm({...})` resolves true on confirm and false
-// on Cancel, Esc or a click outside. Rendered once by App.vue (ConfirmDialog).
+// `await confirm({...})`: true on confirm; false on Cancel, Esc or a click outside.
+// Rendered once by App.vue (ConfirmDialog).
 
 export interface ConfirmOptions {
     title: string;

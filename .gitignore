@@ -1,9 +1,8 @@
 .idea
 node_modules
 bower_components
-# built frontend (npm run build)
-/public
-dist
+# npm run build
+/dist
 *.tar.gz
 tmp
 .env

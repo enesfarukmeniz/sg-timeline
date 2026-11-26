@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {nextTick, onMounted, reactive, ref, useTemplateRef} from 'vue';
 
-import type {PeriodName, StatisticsResponse, StatisticsRow} from '../../src/api-types.ts';
+import type {PeriodName, StatisticsResponse, StatisticsRow} from '../../src/shared/api.ts';
 import {fetchJson} from '../api.ts';
 import dayjs from '../dates.ts';
 import StatisticsChart from './StatisticsChart.vue';

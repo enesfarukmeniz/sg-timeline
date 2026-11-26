@@ -9,7 +9,7 @@ export default defineConfig({
     // outside the project: `node --watch` in npm run dev would restart on every cache write
     cacheDir: join(tmpdir(), 'sg-timeline-vite'),
     build: {
-        outDir: fileURLToPath(new URL('./public', import.meta.url)),
+        outDir: fileURLToPath(new URL('./dist/web', import.meta.url)),
         emptyOutDir: true,
     },
     plugins: [

@@ -3,9 +3,23 @@
 Timeline and weekly/monthly/yearly statistics of won SteamGifts giveaways, per Steam user
 (`/u/<steamid64>`).
 
-TypeScript on Node 26 (run directly, no build step), Express, Kysely on PostgreSQL. Frontend in Vue 3
-(`web/`, built with Vite into `public/`). The plan for multiple users is in
-[`docs/plan-multi-user.md`](docs/plan-multi-user.md).
+TypeScript on Node 26, Express, Kysely on PostgreSQL, Graphile Worker. Frontend in Vue 3 with Vite.
+How it works: [`docs/design.md`](docs/design.md).
+
+```
+src/
+  server.ts, worker.ts   entry points: the web app, the background worker
+  http/                  Express app, sessions, routes (auth, me, users, admin)
+  clients/               steamgifts, Steam, BLAEO, steamlib
+  sync/                  steamgifts sync, status sync, stored statistics
+  worker/                Graphile tasks, schedules and their dependencies
+  jobs/                  the worker's work by hand (npm run sync, ...)
+  db/                    database, migrations, generated types
+  shared/api.ts          API types, shared with the frontend
+web/                     Vue frontend
+test/                    vitest, against the compose database
+deploy/                  server files (systemd, nginx, deploy script)
+```
 
 ## Local development
 
@@ -18,7 +32,8 @@ npm run dev                 # http://localhost:8082, frontend with hot reload
 npm run dev:worker          # background jobs (second terminal)
 ```
 
-Neither restarts on backend changes; restart them after editing `src/`.
+Development runs the TypeScript in `src/` directly (Node strips the types); neither restarts on
+backend changes, so restart them after editing `src/`.
 Data: restore a dump with `psql`, then run `npm run db:migrate`. A dump of the old single-user
 schema is migrated into the multi-user schema (it becomes user #1).
 
@@ -26,7 +41,8 @@ schema is migrated into the multi-user schema (it becomes user #1).
 |---|---|
 | `npm test` | tests (needs the compose database) |
 | `npm run typecheck` | server and frontend |
-| `npm run build` / `npm start` | production: frontend into `public/`, then serve |
+| `npm run build` | production build into `dist/`: the server (tsc) and the frontend (`dist/web/`) |
+| `npm start` / `npm run worker` | run the build: web app, worker |
 | `npm run db:migrate` | apply migrations in `src/db/migrations/` |
 | `npm run db:codegen` | regenerate `src/db/types.generated.ts` from the database |
 
@@ -37,12 +53,12 @@ users, steamgifts accounts and requests per day, the data and the worker queue. 
 
 ## Worker
 
-`npm run worker` (Graphile Worker, keeps its queue in the `graphile_worker` schema) runs:
+The worker (Graphile Worker, queue in the `graphile_worker` schema) runs:
 
 - **sync-user**, right after a user's first login and for everyone at night: finds the steamgifts
   account, reads the won giveaways (only new pages after the first time), then copies statuses from
-  the source the user picked in the settings (steamlib, BLAEO or none). These jobs share one queue, so steamgifts sees one request at a time
-  (`STEAMGIFTS_DELAY_MS` apart).
+  the source the user picked in the settings (steamlib, BLAEO or none). These jobs share one queue,
+  so steamgifts sees one request at a time (`STEAMGIFTS_DELAY_MS` apart).
 - **nightly-sync** at 01:00 UTC: queues sync-user for every user (users without a steamgifts
   account are looked up again weekly).
 - **fix-wins** at 01:10 and **store-statistics** at 01:15 (weekly on Mondays, monthly on the 1st,
@@ -61,8 +77,9 @@ A push to `master` runs `.github/workflows/ci.yml`: typecheck, tests and build, 
 connects to the droplet as `sgtimeline` with a key that may only run
 `/usr/local/bin/deploy-sg-timeline <commit>`. That script checks the commit is on `origin/master`,
 checks it out in `/srv/sg-timeline`, runs `npm ci` and the build, dumps the database to
-`/var/backups/sg-timeline/before-deploy.sql` (the last one only), runs the migrations, restarts
+`/var/backups/sg-timeline/before-deploy.sql` (the last one only), runs the built migrations, restarts
 `sg-timeline-web` (and `sg-timeline-worker` if it runs) and waits for `/api/health`.
 
-Settings on the server: `/etc/sg-timeline.env`. Repository secrets: `DEPLOY_HOST`, `DEPLOY_PORT`,
+Settings on the server: `/etc/sg-timeline.env`. Jobs by hand on the server:
+`sudo sg-timeline-job sync|statuses|statistics|win-fixer ...`. Repository secrets: `DEPLOY_HOST`, `DEPLOY_PORT`,
 `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`.

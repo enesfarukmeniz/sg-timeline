@@ -14,7 +14,6 @@ export interface PlayerSummary {
     avatarUrl: string | null;
 }
 
-// what the login needs from Steam; tests replace it with a fake
 export interface SteamClient {
     // asks Steam whether an OpenID assertion it issued is genuine (check_authentication)
     verifyOpenIdAssertion(params: Record<string, string>): Promise<boolean>;
