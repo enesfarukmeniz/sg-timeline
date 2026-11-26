@@ -5,7 +5,7 @@ const mysql = require('mysql');
 
 let connection = mysql.createConnection(require("../config.json").db);
 
-connection.query("SELECT statistics_date FROM statistics_weekly ORDER BY statistics_date DESC LIMIT 4", function (error, results, fields) {
+connection.query("SELECT statistics_date FROM statistics_weekly ORDER BY statistics_date DESC LIMIT 5", function (error, results, fields) {
     if (error) {
         throw error;
     }

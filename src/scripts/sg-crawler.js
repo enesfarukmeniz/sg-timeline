@@ -5,7 +5,8 @@ const cheerio = require('cheerio');
 const moment = require('moment');
 const mysql = require('mysql');
 
-let connection = mysql.createConnection(require("../config.json").db);
+const config = require("../config.json");
+let connection = mysql.createConnection(config.db);
 
 let giveaways = [];
 
@@ -13,7 +14,7 @@ function sendRequest(pageCount) {
     request({
         url: "https://www.steamgifts.com/user/morikalina/giveaways/won/search?page=" + pageCount,
         headers: {
-            'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/59.0.3053.3 Safari/537.36',
+	 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36',
             'Host': 'www.steamgifts.com',
             'Connection': 'keep-alive',
             'Pragma': 'no-cache',
@@ -22,9 +23,22 @@ function sendRequest(pageCount) {
             'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8',
             'DNT': 1,
             'Accept-Language': 'en-US,en;q=0.8,tr;q=0.6',
-            'Cookie': 'PHPSESSID=1'
-        }
+            'Cookie': config.sgCookie
+
+        },
+	gzip: true,
     }, function (error, response, body) {
+	if (response) {
+    console.log(
+        pageCount,
+        response.statusCode,
+        response.headers.server
+    );
+}
+	if (response.statusCode >= 400) {
+	    return; 	
+	}
+
         if (!error) {
             const $ = cheerio.load(body);
 
@@ -37,7 +51,7 @@ function sendRequest(pageCount) {
                 $(".giveaway__row-inner-wrap").each(function (i, el) {
                     const $el = $(el);
 
-                    const steamid = parseInt($(".giveaway__heading a:nth-of-type(2)", $el).prop("href").replace(/^.*\/([0-9]+)\/$/, "$1"));
+                    const steamid = parseInt($(".giveaway__heading a:nth-of-type(2)", $el).prop("href").replace(/^.*\/([0-9]+).*$/, "$1"));
                     if (dlcs.indexOf(steamid) == -1) {
                         let types = [];
                         if ($(".giveaway__columns .giveaway__column--whitelist", $el).length) {
@@ -70,10 +84,14 @@ function sendRequest(pageCount) {
                         });
                     }
                 });
-                const nextPageLink = $(".pagination__navigation a");
-                const lastPage = $(nextPageLink[nextPageLink.length - 1]).hasClass("is-selected");
 
-                if (lastPage) {
+
+		const nextPageLink = $(".pagination__navigation a").filter(function () {
+  	 		 return $(this).find("span").text().trim() === "Next";
+		});
+
+
+                if (!nextPageLink.length) {
                     giveaways = giveaways.map(function (giveaway) {
                         return Object.values(giveaway);
                     });
