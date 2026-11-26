@@ -1,11 +1,56 @@
 # sg-timeline
 
-**crons**
-<pre>
-00 1 * * * cd /path/to/project/scripts && /usr/bin/node sg-crawler.js >> ../cronlogs.log 2>&1
-05 1 * * * cd /path/to/project/scripts && /usr/bin/node sc-crawler.js >> ../cronlogs.log 2>&1
-10 1 * * * cd /path/to/project/scripts && /usr/bin/node win-fixer_weekly.js >> ../cronlogs.log 2>&1
-10 1 * * * cd /path/to/project/scripts && /usr/bin/node win-fixer_monthly.js >> ../cronlogs.log 2>&1
-15 1 * * 1 cd /path/to/project/scripts && /usr/bin/node statistics_weekly.js >> ../cronlogs.log 2>&1
-15 * 1 * * cd /path/to/project/scripts && /usr/bin/node statistics_monthly.js >> ../cronlogs.log 2>&1
-</pre>
+Timeline and weekly/monthly/yearly statistics of won SteamGifts giveaways, per Steam user
+(`/u/<steamid64>`).
+
+TypeScript on Node 26 (run directly, no build step), Express, Kysely on PostgreSQL. Frontend in Vue 3
+(`web/`, built with Vite into `public/`). The plan for multiple users is in
+[`docs/plan-multi-user.md`](docs/plan-multi-user.md).
+
+## Local development
+
+```sh
+docker compose up -d        # PostgreSQL 18 on port 5434 (+ sg_timeline_test for the tests)
+cp .env.example .env
+npm install
+npm run db:migrate
+npm run dev                 # http://localhost:8082, frontend with hot reload
+npm run dev:worker          # background jobs (second terminal)
+```
+
+Neither restarts on backend changes; restart them after editing `src/`.
+Data: restore a dump with `psql`, then run `npm run db:migrate`. A dump of the old single-user
+schema is migrated into the multi-user schema (it becomes user #1).
+
+| command | |
+|---|---|
+| `npm test` | tests (needs the compose database) |
+| `npm run typecheck` | server and frontend |
+| `npm run build` / `npm start` | production: frontend into `public/`, then serve |
+| `npm run db:migrate` | apply migrations in `src/db/migrations/` |
+| `npm run db:codegen` | regenerate `src/db/types.generated.ts` from the database |
+
+## Admin
+
+`/admin` (for the steamid64s in `ADMIN_STEAM_IDS`, a "page does not exist" for everyone else) shows
+users, steamgifts accounts and requests per day, the data and the worker queue. It is read-only.
+
+## Worker
+
+`npm run worker` (Graphile Worker, keeps its queue in the `graphile_worker` schema) runs:
+
+- **sync-user**, right after a user's first login and for everyone at night: finds the steamgifts
+  account, reads the won giveaways (only new pages after the first time), then copies statuses from
+  steamlib. These jobs share one queue, so steamgifts sees one request at a time
+  (`STEAMGIFTS_DELAY_MS` apart).
+- **nightly-sync** at 01:00 UTC: queues sync-user for every user (users without a steamgifts
+  account are looked up again weekly).
+- **fix-wins** at 01:10 and **store-statistics** at 01:15 (weekly on Mondays, monthly on the 1st,
+  yearly on January 1st).
+
+Steamgifts only answers the whitelisted server IP: run the worker there, or locally through its VPN.
+Invite-only giveaways show no link to visitors who aren't signed in; those wins are stored without one.
+
+The same work by hand: `npm run sync [-- <steamid64>]`, `npm run steamlib-sync [-- --dry-run]`,
+`npm run statistics:weekly|monthly|yearly`, `npm run win-fixer:weekly|monthly|yearly`.
+Don't run `sync` while the worker is syncing.
