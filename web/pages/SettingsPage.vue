@@ -6,8 +6,10 @@ import {computed, onBeforeUnmount, ref} from 'vue';
 import type {StatusSource} from '../../src/shared/api.ts';
 import {sendJson} from '../api.ts';
 import {confirm} from '../confirm.ts';
+import StatusSourceChoices from '../components/StatusSourceChoices.vue';
 import ThemeSwitch from '../components/ThemeSwitch.vue';
 import {loadSession, session, signIn, signOut, signOutEverywhere} from '../session.ts';
+import {STATUS_SOURCE_OPTIONS} from '../status-sources.ts';
 
 void loadSession();
 
@@ -37,16 +39,6 @@ async function setPublic(isPublic: boolean) {
         saving.value = false;
     }
 }
-
-const STATUS_SOURCES: {value: StatusSource; label: string; explain: string}[] = [
-    {value: 'steamlib', label: 'steamlib', explain: 'From your steamlib library, matched by your Steam account.'},
-    {
-        value: 'blaeo', label: 'BLAEO',
-        explain: 'From your lists on Backlog Assassins Extraordinaire: completed and beaten count as beaten, '
-            + "won't play as blacklisted, unfinished as active, never played and uncategorized as backlog.",
-    },
-    {value: 'none', label: "Don't sync", explain: 'Statuses stay as they are.'},
-];
 
 async function setStatusSource(source: StatusSource) {
     saving.value = true;
@@ -146,17 +138,8 @@ async function deleteAccount() {
                 <section class="card" aria-labelledby="st-statuses">
                     <h2 id="st-statuses">Game statuses</h2>
                     <p class="muted explain">Where beaten, blacklisted, backlog and active come from. They are read every night.</p>
-                    <div class="choices" role="radiogroup" aria-labelledby="st-statuses">
-                        <label v-for="option in STATUS_SOURCES" :key="option.value" class="choice"
-                               :class="{on: me.status_source === option.value}">
-                            <input type="radio" name="status-source" :value="option.value" :disabled="saving"
-                                   :checked="me.status_source === option.value" @change="setStatusSource(option.value)">
-                            <span>
-                                <span class="what">{{ option.label }}</span>
-                                <span class="muted choice-explain">{{ option.explain }}</span>
-                            </span>
-                        </label>
-                    </div>
+                    <StatusSourceChoices :options="STATUS_SOURCE_OPTIONS" :model-value="me.status_source" :disabled="saving"
+                                         labelledby="st-statuses" @update:model-value="setStatusSource"/>
                 </section>
 
                 <section class="card" aria-labelledby="st-account">
@@ -241,41 +224,6 @@ h2 {
 
 .muted {
     color: var(--muted);
-}
-
-/* status source choices */
-.choices {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.choice {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    margin: 0;
-    padding: 8px 10px;
-    font-weight: 400;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    cursor: pointer;
-}
-
-.choice.on {
-    border-color: var(--accent);
-    background: var(--surface-2);
-}
-
-.choice input {
-    margin-top: 3px;
-    accent-color: var(--accent);
-}
-
-.choice-explain {
-    display: block;
-    margin-top: 2px;
-    font-size: 13px;
 }
 
 /* toggle switch */

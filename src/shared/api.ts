@@ -33,7 +33,17 @@ export interface Me {
     avatar_url: string | null;
     is_public: boolean;
     status_source: StatusSource;
+    status_source_chosen: boolean; // false until the user picked a source (right after the first sign-in)
     is_admin: boolean;
+}
+
+// GET /api/me/status-sources: whether the user has an account on each source, and the one to
+// suggest (steamlib first, then BLAEO, else none). unavailable: steamlib isn't set up on this
+// server; unknown: BLAEO didn't answer.
+export interface StatusSourceCheck {
+    steamlib: 'found' | 'not_found' | 'unavailable';
+    blaeo: 'found' | 'not_found' | 'unknown';
+    suggested: StatusSource;
 }
 
 // PATCH /api/me: any of these

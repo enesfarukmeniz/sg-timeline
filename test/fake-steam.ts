@@ -1,4 +1,6 @@
 import type {PlayerSummary, SteamClient} from '../src/clients/steam.ts';
+import type {BlaeoClient} from '../src/clients/blaeo.ts';
+import type {StatusSources} from '../src/sync/statuses.ts';
 import type {AddJob} from '../src/worker/tasks.ts';
 
 export const PUBLIC_URL = 'http://sg.test';
@@ -45,5 +47,9 @@ export function jobRecorder() {
     return {jobs, addJob};
 }
 
-export const appOptions = (steam: SteamClient, now?: () => number, addJob: AddJob = jobRecorder().addJob) =>
-    ({steam, addJob, publicUrl: PUBLIC_URL, steamOpenIdUrl: STEAM_OPENID_URL, ...(now ? {now} : {})});
+// no steamlib, and nobody on BLAEO unless given
+export const noStatusSources = (blaeo: BlaeoClient = {fetchGames: async () => null}): StatusSources => ({steamlib: null, blaeo});
+
+export const appOptions = (steam: SteamClient, now?: () => number, addJob: AddJob = jobRecorder().addJob,
+    statusSources: StatusSources = noStatusSources()) =>
+    ({steam, addJob, statusSources, publicUrl: PUBLIC_URL, steamOpenIdUrl: STEAM_OPENID_URL, ...(now ? {now} : {})});

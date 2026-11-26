@@ -32,6 +32,10 @@ export interface SteamlibGame {
     playtime: number; // minutes
 }
 
+export async function hasSteamlibAccount(steamlib: SteamlibDatabase, steamId: string): Promise<boolean> {
+    return (await steamlib.selectFrom('users').select('id').where('steam_id', '=', steamId).executeTakeFirst()) !== undefined;
+}
+
 // a steam account's games among appIds; an account without steamlib has none
 export async function steamlibGames(steamlib: SteamlibDatabase, steamId: string, appIds: number[]): Promise<SteamlibGame[]> {
     const rows = await steamlib.selectFrom('user_games as ug')

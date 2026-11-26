@@ -6,6 +6,7 @@ How sg-timeline works and why. The code layout is in the [README](../README.md).
 
 - Anyone can sign in with Steam. The first sign-in creates the user and queues a sync right away;
   everyone is synced again every night. There is no manual "update now" button.
+- Right after the first sign-in the user picks where their game statuses come from (see below).
 - Profiles live at `/u/<steamid64>` and are public by default. A private profile answers 404 to
   everyone but its owner.
 - Deleting the account removes the user's wins, statuses, statistics and sessions. Giveaways and
@@ -17,7 +18,8 @@ How sg-timeline works and why. The code layout is in the [README](../README.md).
 ```
 users                id, steam_id (unique), display_name, avatar_url, is_public,
                      sg_username, sg_state (pending | linked | not_found), sg_checked_at, crawled_at,
-                     status_source (steamlib | blaeo | none), created_at, last_login_at, last_seen_at
+                     status_source (steamlib | blaeo | none), status_source_chosen_at,
+                     created_at, last_login_at, last_seen_at
 sessions             token_hash (sha256 of the cookie token), user_id, created_at, expires_at
 steam_items          (kind: app | sub, steam_id), app_id, name, image_url, store_url, is_dlc, dlc_checked_at
 giveaways            code, url, (item_kind, item_steam_id) -> steam_items, creator_name,
@@ -63,7 +65,10 @@ are typed with the unions in `src/shared/api.ts` (see `.kysely-codegenrc.json`).
 
 ## Game statuses
 
-Each user picks the source in the settings; changing it reads the statuses right away.
+Each user picks the source right after the first sign-in (`/welcome`), and can change it in the
+settings; picking one reads the statuses right away. The welcome page marks the sources the user
+has an account on and picks one already: steamlib when they have both, then BLAEO, else none.
+steamlib isn't offered there while the server has no steamlib database configured.
 
 | source | read from | mapping |
 |---|---|---|
@@ -97,6 +102,7 @@ GET    /api/auth/steam/return               back from Steam
 POST   /api/auth/logout
 POST   /api/auth/logout-everywhere
 GET    /api/me                              401 when signed out
+GET    /api/me/status-sources               the user's accounts on steamlib and BLAEO, a suggestion
 PATCH  /api/me                              {is_public?, status_source?}
 DELETE /api/me
 GET    /api/users/:steamId                  404 when private (except for the owner)

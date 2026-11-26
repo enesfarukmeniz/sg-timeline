@@ -4,6 +4,7 @@ import {sql} from 'kysely';
 
 import type {SteamClient} from '../clients/steam.ts';
 import type {Database} from '../db/database.ts';
+import type {StatusSources} from '../sync/statuses.ts';
 import type {AddJob} from '../worker/tasks.ts';
 import {HttpError, notFound} from './errors.ts';
 import {adminRoutes} from './routes/admin.ts';
@@ -15,6 +16,7 @@ import {createSessions, sameOrigin} from './sessions.ts';
 export interface AppOptions {
     steam: SteamClient;
     addJob: AddJob;
+    statusSources: StatusSources;
     adminSteamIds?: readonly string[];
     publicUrl: string;
     steamOpenIdUrl: string;
@@ -23,7 +25,7 @@ export interface AppOptions {
 
 // the API under /api; the frontend is served by src/server.ts
 export function createApp(db: Database, options: AppOptions): express.Express {
-    const {addJob, adminSteamIds = [], publicUrl, now = Date.now} = options;
+    const {addJob, statusSources, adminSteamIds = [], publicUrl, now = Date.now} = options;
     const cookieOptions = {httpOnly: true, secure: publicUrl.startsWith('https://'), sameSite: 'lax' as const, path: '/'};
     const sessions = createSessions(db, cookieOptions, now);
 
@@ -39,7 +41,7 @@ export function createApp(db: Database, options: AppOptions): express.Express {
         res.json({ok: true});
     });
     api.use(authRoutes({...options, db, sessions, cookieOptions, now}));
-    api.use(meRoutes(db, sessions, addJob, adminSteamIds));
+    api.use(meRoutes({db, sessions, addJob, adminSteamIds, statusSources}));
     api.use(userRoutes(db));
     api.use(adminRoutes(db, adminSteamIds, now));
     api.use(() => {

@@ -80,6 +80,7 @@ export interface Users {
   sg_state: Generated<SteamgiftsState>;
   sg_username: string | null;
   status_source: Generated<StatusSource>;
+  status_source_chosen_at: Timestamp | null;
   steam_id: string;
 }
 

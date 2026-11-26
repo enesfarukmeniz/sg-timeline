@@ -16,6 +16,7 @@
     --accent: #337ab7;
     --danger: #c9302c;
     --danger-soft: #f9e3e2;
+    --success: #2e7d32;
     --switch-off: #c3ccd6;
 }
 
@@ -45,6 +46,7 @@ html[data-theme="dark"] {
     --accent: #4a9de6;
     --danger: #e05252;
     --danger-soft: #3a1d20;
+    --success: #6cc070;
     --switch-off: #3b4352;
 }
 

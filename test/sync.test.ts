@@ -6,7 +6,7 @@ import {checkDlcs} from '../src/sync/dlcs.ts';
 import {codeFor, syncSteamgifts} from '../src/sync/steamgifts.ts';
 import type {BlaeoClient, BlaeoGame} from '../src/clients/blaeo.ts';
 import {createSteamlibDatabase, type SteamlibDatabase} from '../src/clients/steamlib.ts';
-import {syncStatuses} from '../src/sync/statuses.ts';
+import {checkStatusSources, syncStatuses} from '../src/sync/statuses.ts';
 import {createTaskList} from '../src/worker/tasks.ts';
 import {TEST_DATABASE_URL, testDatabase, truncateAll} from './db.ts';
 import {jobRecorder} from './fake-steam.ts';
@@ -342,6 +342,12 @@ describe('syncStatuses', () => {
         expect(await syncStatuses(db, {steamlib, blaeo: blaeo.client}, 1)).toMatchObject({source: 'none', changed: []});
         expect(blaeo.requests).toEqual([ALICE]); // none asks nobody
         expect(await db.selectFrom('user_games').select('status').execute()).toEqual([{status: 'active'}]);
+    });
+
+    it('prefers steamlib when the user has an account on both', async () => {
+        const blaeo = fakeBlaeo({[ALICE]: [], [BOB]: []}).client;
+        expect(await checkStatusSources({steamlib, blaeo}, ALICE)).toEqual({steamlib: 'found', blaeo: 'found', suggested: 'steamlib'});
+        expect(await checkStatusSources({steamlib, blaeo}, BOB)).toEqual({steamlib: 'not_found', blaeo: 'found', suggested: 'blaeo'});
     });
 
     it('leaves users without a steamlib account alone', async () => {

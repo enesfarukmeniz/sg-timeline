@@ -6,6 +6,7 @@ import {createSteamClient} from './clients/steam.ts';
 import {loadConfig} from './config.ts';
 import {createDatabase} from './db/database.ts';
 import {createApp} from './http/app.ts';
+import {createStatusSources} from './sync/statuses.ts';
 
 const config = loadConfig();
 // jobs are queued here and run by the worker (src/worker.ts)
@@ -15,6 +16,7 @@ await workerUtils.migrate();
 const app = createApp(createDatabase(config.DATABASE_URL), {
     steam: createSteamClient({apiKey: config.STEAM_API_KEY, openIdUrl: config.STEAM_OPENID_URL}),
     addJob: (task, payload, options) => workerUtils.addJob(task, payload, options),
+    statusSources: createStatusSources(config),
     adminSteamIds: config.ADMIN_STEAM_IDS,
     publicUrl: config.PUBLIC_URL,
     steamOpenIdUrl: config.STEAM_OPENID_URL,

@@ -1,13 +1,35 @@
 // Statuses and playtime of a user's won games, from the source picked in the settings: steamlib,
 // BLAEO, or none. Games the source doesn't know keep their status.
-import {blaeoStatus, type BlaeoClient} from '../clients/blaeo.ts';
-import {type SteamlibDatabase, steamlibGames} from '../clients/steamlib.ts';
+import {blaeoClient, blaeoStatus, type BlaeoClient} from '../clients/blaeo.ts';
+import {createSteamlibDatabase, hasSteamlibAccount, type SteamlibDatabase, steamlibGames} from '../clients/steamlib.ts';
+import type {Config} from '../config.ts';
 import type {Database} from '../db/database.ts';
-import type {GameStatus, StatusSource} from '../shared/api.ts';
+import type {GameStatus, StatusSource, StatusSourceCheck} from '../shared/api.ts';
 
 export interface StatusSources {
     steamlib: SteamlibDatabase | null; // null when STEAMLIB_DATABASE_URL isn't set
     blaeo: BlaeoClient;
+}
+
+export function createStatusSources(config: Config): StatusSources {
+    return {
+        steamlib: config.STEAMLIB_DATABASE_URL ? createSteamlibDatabase(config.STEAMLIB_DATABASE_URL) : null,
+        blaeo: blaeoClient,
+    };
+}
+
+// which sources know this steam account; steamlib is preferred when both do
+export async function checkStatusSources(sources: StatusSources, steamId: string): Promise<StatusSourceCheck> {
+    const steamlib = !sources.steamlib ? 'unavailable'
+        : await hasSteamlibAccount(sources.steamlib, steamId) ? 'found' : 'not_found';
+    const blaeo: StatusSourceCheck['blaeo'] = await sources.blaeo.fetchGames(steamId)
+        .then((games) => (games ? 'found' : 'not_found'))
+        .catch((error: Error) => {
+            console.warn(`could not check BLAEO for ${steamId}: ${error.message}`);
+            return 'unknown';
+        });
+    const suggested = steamlib === 'found' ? 'steamlib' : blaeo === 'found' ? 'blaeo' : 'none';
+    return {steamlib, blaeo, suggested};
 }
 
 export interface StatusRow {

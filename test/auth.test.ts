@@ -4,7 +4,7 @@ import {afterAll, beforeEach, describe, expect, it} from 'vitest';
 import {createApp} from '../src/http/app.ts';
 import {RETURN_PATH, safeReturnTo} from '../src/http/routes/auth.ts';
 import {testDatabase, truncateAll} from './db.ts';
-import {appOptions, fakeSteam, jobRecorder, PUBLIC_URL, STEAM_OPENID_URL} from './fake-steam.ts';
+import {appOptions, fakeSteam, jobRecorder, noStatusSources, PUBLIC_URL, STEAM_OPENID_URL} from './fake-steam.ts';
 
 const db = testDatabase();
 const NOW = Date.parse('2026-11-26T12:00:00Z');
@@ -14,6 +14,7 @@ let steam: ReturnType<typeof fakeSteam>;
 let queue: ReturnType<typeof jobRecorder>;
 let app: ReturnType<typeof createApp>;
 let now: number;
+let blaeoAccounts: Map<string, boolean | Error>;
 
 beforeEach(async () => {
     await truncateAll(db);
@@ -21,7 +22,15 @@ beforeEach(async () => {
     steam.players.set(STEAM_ID, {name: 'Gabe', avatarUrl: 'https://avatars/gabe.jpg'});
     now = NOW;
     queue = jobRecorder();
-    app = createApp(db, appOptions(steam.client, () => now, queue.addJob));
+    blaeoAccounts = new Map();
+    const blaeo = noStatusSources({
+        async fetchGames(steamId) {
+            const account = blaeoAccounts.get(steamId);
+            if (account instanceof Error) throw account;
+            return account ? [] : null;
+        },
+    });
+    app = createApp(db, appOptions(steam.client, () => now, queue.addJob, blaeo));
 });
 
 afterAll(() => db.destroy());
@@ -63,7 +72,7 @@ describe('Steam login', () => {
         expect(steam.verified).toHaveLength(1);
 
         const me = await agent.get('/api/me').expect(200);
-        expect(me.body).toEqual({steam_id: STEAM_ID, display_name: 'Gabe', avatar_url: 'https://avatars/gabe.jpg', is_public: true, status_source: 'steamlib', is_admin: false});
+        expect(me.body).toEqual({steam_id: STEAM_ID, display_name: 'Gabe', avatar_url: 'https://avatars/gabe.jpg', is_public: true, status_source: 'steamlib', status_source_chosen: false, is_admin: false});
         const user = await db.selectFrom('users').selectAll().executeTakeFirstOrThrow();
         expect(user).toMatchObject({steam_id: STEAM_ID, sg_state: 'pending', is_public: true});
     });
@@ -174,8 +183,22 @@ describe('account', () => {
         await agent.patch('/api/me').send({status_source: 'blaeo'}).expect(204);
         await agent.patch('/api/me').send({status_source: 'somewhere'}).expect(400);
         await agent.patch('/api/me').send({}).expect(400);
-        expect((await agent.get('/api/me').expect(200)).body.status_source).toBe('blaeo');
+        expect((await agent.get('/api/me').expect(200)).body).toMatchObject({status_source: 'blaeo', status_source_chosen: true});
         expect(queue.jobs).toEqual([{task: 'sync-statuses', payload: {userId: 1}, options: {jobKey: 'sync-statuses:1', maxAttempts: 1}}]);
+    });
+
+    it('suggests a status source by the accounts found', async () => {
+        const agent = request.agent(app);
+        await signIn(agent);
+        expect((await agent.get('/api/me/status-sources').expect(200)).body)
+            .toEqual({steamlib: 'unavailable', blaeo: 'not_found', suggested: 'none'});
+        blaeoAccounts.set(STEAM_ID, true);
+        expect((await agent.get('/api/me/status-sources').expect(200)).body)
+            .toEqual({steamlib: 'unavailable', blaeo: 'found', suggested: 'blaeo'});
+        blaeoAccounts.set(STEAM_ID, new Error('BLAEO returned HTTP 502'));
+        expect((await agent.get('/api/me/status-sources').expect(200)).body)
+            .toEqual({steamlib: 'unavailable', blaeo: 'unknown', suggested: 'none'});
+        await request(app).get('/api/me/status-sources').expect(401);
     });
 
     it('can be deleted, with everything of the user', async () => {
