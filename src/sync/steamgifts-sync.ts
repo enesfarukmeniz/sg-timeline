@@ -1,0 +1,172 @@
+// Reads a user's won giveaways from steamgifts: finds their account once, then crawls.
+// Pages are newest first; after the first full crawl a crawl stops at the first page without
+// new wins, so a normal night costs one request per user.
+import {createHash} from 'node:crypto';
+
+import type {Database} from '../db/database.ts';
+import {type ParsedGiveaway, type SteamgiftsClient, SteamgiftsHttpError} from '../steamgifts.ts';
+
+export interface SteamgiftsSyncDeps {
+    db: Database;
+    steamgifts: SteamgiftsClient;
+    isDlc: (appId: number) => Promise<boolean>;
+    delayMs: number; // between two requests to steamgifts
+    log: (message: string) => void;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export type SyncResult =
+    | {state: 'not_found'}
+    | {state: 'linked'; username: string; added: number};
+
+// links the account if needed and crawls; does nothing for unknown users
+export async function syncSteamgifts(deps: SteamgiftsSyncDeps, userId: number): Promise<SyncResult | null> {
+    const {db, steamgifts, log} = deps;
+    const user = await db.selectFrom('users').select(['id', 'steam_id', 'sg_state', 'sg_username', 'crawled_at'])
+        .where('id', '=', userId).executeTakeFirst();
+    if (!user) {
+        return null;
+    }
+
+    // looks the steamgifts username up by steam id (one request) and stores the answer
+    async function lookUp(): Promise<string | null> {
+        const found = await steamgifts.findUsername(user!.steam_id);
+        await db.updateTable('users')
+            .set({sg_username: found, sg_state: found ? 'linked' : 'not_found', sg_checked_at: new Date()})
+            .where('id', '=', user!.id)
+            .execute();
+        log(`${user!.steam_id}: ${found ? `steamgifts user ${found}` : 'no steamgifts account'}`);
+        await sleep(deps.delayMs);
+        return found;
+    }
+
+    let username = user.sg_state === 'linked' ? user.sg_username : null;
+    if (!username) {
+        username = await lookUp();
+        if (!username) {
+            return {state: 'not_found'};
+        }
+    }
+
+    let added: number;
+    try {
+        added = await crawl(deps, user, username);
+    } catch (error) {
+        // the stored username may be outdated (renamed on steamgifts): look it up once more, then
+        // try once with the new name. A second failure is not retried.
+        if (!(error instanceof SteamgiftsHttpError && error.status === 404) || user.sg_state !== 'linked') {
+            throw error;
+        }
+        log(`${username}: won giveaways not found, looking the account up again`);
+        const renamed = await lookUp();
+        if (!renamed) {
+            return {state: 'not_found'};
+        }
+        if (renamed === username) {
+            throw error;
+        }
+        username = renamed;
+        added = await crawl(deps, user, username);
+    }
+    await db.updateTable('users').set({crawled_at: new Date()}).where('id', '=', user.id).execute();
+    log(`${username}: ${added} new wins`);
+    return {state: 'linked', username, added};
+}
+
+// reads the won pages of a username; returns how many wins are new
+async function crawl(deps: SteamgiftsSyncDeps, user: {id: number; crawled_at: Date | null}, username: string): Promise<number> {
+    let added = 0;
+    for (let page = 1; ; page++) {
+        const {giveaways, hasNextPage} = await deps.steamgifts.fetchWonPage(username, page);
+        const fresh = await saveWins(deps, user.id, giveaways);
+        added += fresh;
+        // a first crawl reads every page, later ones stop at the first page without anything new
+        if (!hasNextPage || (user.crawled_at && fresh === 0)) {
+            return added;
+        }
+        await sleep(deps.delayMs);
+    }
+}
+
+// the same giveaway has the same game, end time and creator; used when steamgifts shows no link
+const giveawayKey = (kind: string, steamId: number, endedAt: Date) => `${kind}:${steamId}:${endedAt.toISOString()}`;
+
+// Invite-only giveaways are stored without their link (also when steamgifts shows it): their
+// address is not ours to publish.
+const isInviteOnly = (giveaway: ParsedGiveaway) => giveaway.types.includes('private');
+
+// the steamgifts code, or for invite-only / link-less giveaways a stable stand-in that is the same
+// for every winner (migration 20261126_04 computes the same in SQL)
+export function codeFor(giveaway: ParsedGiveaway): string {
+    if (giveaway.code && !isInviteOnly(giveaway)) {
+        return giveaway.code;
+    }
+    const {item, ended_at, creator_name} = giveaway;
+    const hash = createHash('sha256').update(`${giveawayKey(item.kind, item.steam_id, ended_at)}:${creator_name}`).digest('hex');
+    return `x-${hash.slice(0, 12)}`;
+}
+
+// stores the giveaways and the user's wins; returns how many wins are new for the user
+async function saveWins({db, isDlc, log}: SteamgiftsSyncDeps, userId: number, giveaways: ParsedGiveaway[]): Promise<number> {
+    if (!giveaways.length) {
+        return 0;
+    }
+    // a win is known by its code, or (when steamgifts hides the link) by game and end time
+    const existing = await db.selectFrom('user_wins as w')
+        .innerJoin('giveaways as g', 'g.code', 'w.giveaway_code')
+        .select(['g.code', 'g.item_kind', 'g.item_steam_id', 'g.ended_at'])
+        .where('w.user_id', '=', userId)
+        .where((eb) => eb.or([
+            eb('g.code', 'in', giveaways.map(codeFor)),
+            eb('g.ended_at', 'in', giveaways.map((g) => g.ended_at)),
+        ]))
+        .execute();
+    const knownCodes = new Set(existing.map((row) => row.code));
+    const knownKeys = new Set(existing.map((row) => giveawayKey(row.item_kind, row.item_steam_id, row.ended_at)));
+    const fresh = giveaways.filter((g) =>
+        !knownCodes.has(codeFor(g)) && !knownKeys.has(giveawayKey(g.item.kind, g.item.steam_id, g.ended_at)));
+
+    for (const giveaway of fresh) {
+        const {item} = giveaway;
+        const stored = await db.selectFrom('steam_items').select('is_dlc')
+            .where('kind', '=', item.kind).where('steam_id', '=', item.steam_id)
+            .executeTakeFirst();
+        if (!stored) {
+            // asked once per item; packages (subs) are never DLCs
+            const dlc = item.kind === 'app' ? await isDlc(item.steam_id).catch((error: Error) => {
+                log(`could not check whether app ${item.steam_id} is a DLC, treating it as a game: ${error.message}`);
+                return false;
+            }) : false;
+            await db.insertInto('steam_items')
+                .values({...item, app_id: item.steam_id, is_dlc: dlc, dlc_checked_at: new Date()})
+                .onConflict((oc) => oc.doNothing())
+                .execute();
+            if (dlc) {
+                log(`dlc: ${item.name} (${item.steam_id})`);
+            }
+        }
+
+        const code = codeFor(giveaway);
+        await db.insertInto('giveaways')
+            .values({
+                code,
+                url: isInviteOnly(giveaway) ? null : giveaway.url,
+                item_kind: item.kind,
+                item_steam_id: item.steam_id,
+                creator_name: giveaway.creator_name,
+                creator_profile_url: giveaway.creator_profile_url,
+                creator_image_url: giveaway.creator_image_url,
+                level: giveaway.level,
+                types: giveaway.types,
+                ended_at: giveaway.ended_at,
+            })
+            .onConflict((oc) => oc.doNothing()) // won by someone else too (multiple copies)
+            .execute();
+        // DLC wins are stored as well (and hidden), so later crawls see them as known
+        await db.insertInto('user_wins').values({user_id: userId, giveaway_code: code})
+            .onConflict((oc) => oc.doNothing())
+            .execute();
+    }
+    return fresh.length;
+}

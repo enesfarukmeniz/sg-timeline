@@ -1,0 +1,87 @@
+// Response types of the HTTP API, shared with the frontend (web/).
+
+export const GAME_STATUSES = ['beaten', 'blacklisted', 'backlog', 'active'] as const;
+export type GameStatus = (typeof GAME_STATUSES)[number];
+
+export const PERIOD_NAMES = ['weekly', 'monthly', 'yearly'] as const;
+export type PeriodName = (typeof PERIOD_NAMES)[number];
+
+export type SteamgiftsState = 'pending' | 'linked' | 'not_found';
+
+export interface UserProfile {
+    steam_id: string;
+    display_name: string;
+    avatar_url: string | null;
+    sg_username: string | null;
+    sg_state: SteamgiftsState; // pending: the account is looked up by the next nightly crawl
+    crawled: boolean; // false until the first crawl of the won giveaways is done
+    is_public: boolean; // a private profile is only returned to its owner
+    is_owner: boolean; // the signed-in user is looking at their own profile
+}
+
+// GET /api/me
+export interface Me {
+    steam_id: string;
+    display_name: string;
+    avatar_url: string | null;
+    is_public: boolean;
+    is_admin: boolean;
+}
+
+// PATCH /api/me
+export interface MeUpdate {
+    is_public: boolean;
+}
+
+export interface Win {
+    code: string;
+    url: string | null; // null: unknown (invite-only giveaways hide their link)
+    name: string | null; // HTML from steamgifts, may contain entities
+    image_url: string | null;
+    store_url: string;
+    creator_name: string; // HTML from steamgifts, may contain entities
+    creator_profile_url: string;
+    creator_image_url: string | null;
+    level: number;
+    types: string[];
+    ended_at: string; // ISO timestamp
+    status: GameStatus | null; // null: unknown (no status source for this game)
+    playtime: number | null; // minutes
+}
+
+export interface StatisticsRow {
+    statistics_date: string; // 'YYYY-MM-DD', first day of the period
+    win: number;
+    beaten: number;
+    blacklisted: number;
+    backlog: number;
+    active: number;
+}
+
+export interface StatisticsResponse {
+    current: StatisticsRow; // the running period, computed now
+    history: StatisticsRow[]; // stored finished periods, newest first
+}
+
+// GET /api/admin/overview (admins only): everything the admin page shows
+export interface AdminOverview {
+    generated_at: string;
+    users: {total: number; active24h: number; active7d: number; private: number};
+    steamgifts: {
+        linked: number; // account found and read
+        notCrawled: number; // account found, first read still to come
+        pending: number; // account not looked up yet
+        notFound: number;
+        today: number; // requests to steamgifts today (UTC)
+        days: {day: string; requests: number}[]; // last 14 UTC days, oldest first
+    };
+    data: {giveaways: number; wins: number; dlc_wins: number; invite_only: number; with_status: number};
+    worker: {
+        // working: a job runs; idle: nothing ready; stalled: ready jobs wait over 5 minutes; unknown: no tables yet
+        state: 'working' | 'idle' | 'stalled' | 'unknown';
+        tasks: {task: string; queued: number; running: number; failed: number}[];
+        oldest_queued_at: string | null;
+        schedules: {task: string; period: string | null; last_run_at: string | null; next_run_at: string | null}[];
+    };
+    failed_syncs: {steam_id: string; display_name: string; message: string | null; at: string | null}[];
+}

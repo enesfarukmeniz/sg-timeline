@@ -1,7 +1,10 @@
 .idea
-config.json
 node_modules
 bower_components
+# built frontend (npm run build)
+/public
 dist
 *.tar.gz
 tmp
+.env
+config.json

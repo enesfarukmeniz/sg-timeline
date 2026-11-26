@@ -1,0 +1,250 @@
+import {sql} from 'kysely';
+import pg from 'pg';
+import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+
+import {type ParsedGiveaway, type ParsedPage, type SteamgiftsClient, SteamgiftsHttpError} from '../src/steamgifts.ts';
+import {codeFor, syncSteamgifts} from '../src/sync/steamgifts-sync.ts';
+import {syncStatuses} from '../src/sync/steamlib-sync.ts';
+import {createTaskList} from '../src/worker/tasks.ts';
+import {TEST_DATABASE_URL, testDatabase, truncateAll} from './db.ts';
+import {jobRecorder} from './fake-steam.ts';
+
+const db = testDatabase();
+
+function giveaway(code: string, steamId: number, endedAt: string, kind: 'app' | 'sub' = 'app'): ParsedGiveaway {
+    return {
+        code,
+        url: `https://www.steamgifts.com/giveaway/${code}/x`,
+        item: {kind, steam_id: steamId, name: `Game ${steamId}`, image_url: null, store_url: `https://store/${kind}/${steamId}`},
+        creator_name: 'giver',
+        creator_profile_url: 'https://www.steamgifts.com/user/giver',
+        creator_image_url: null,
+        level: 0,
+        types: ['public'],
+        ended_at: new Date(endedAt),
+    };
+}
+
+// steamgifts stand-in: won pages (newest first, 2 per page) per username, and accounts per steam id
+function fakeSteamgifts(accounts: Record<string, string>, wins: Record<string, ParsedGiveaway[]>) {
+    const requests: string[] = [];
+    const client: SteamgiftsClient = {
+        async findUsername(steamId) {
+            requests.push(`go/user/${steamId}`);
+            return accounts[steamId] ?? null;
+        },
+        async fetchWonPage(username, page): Promise<ParsedPage> {
+            requests.push(`${username}/won/${page}`);
+            const all = wins[username];
+            if (!all) {
+                throw new SteamgiftsHttpError(404, `no steamgifts user ${username}`);
+            }
+            return {giveaways: all.slice((page - 1) * 2, page * 2), hasNextPage: all.length > page * 2};
+        },
+    };
+    return {client, requests};
+}
+
+const DLC_APPS = new Set([99]);
+const deps = (client: SteamgiftsClient) => ({
+    db, steamgifts: client, isDlc: async (appId: number) => DLC_APPS.has(appId), delayMs: 0, log: () => {},
+});
+
+const ALICE = '76561198000000001';
+const BOB = '76561198000000002';
+
+beforeEach(async () => {
+    await truncateAll(db);
+    await db.insertInto('users').values([
+        {id: 1, steam_id: ALICE, display_name: 'alice'},
+        {id: 2, steam_id: BOB, display_name: 'bob'},
+    ]).execute();
+});
+
+afterAll(() => db.destroy());
+
+describe('syncSteamgifts', () => {
+    const aliceWins = [
+        giveaway('G5', 5, '2026-11-20T10:00:00Z'),
+        giveaway('D99', 99, '2026-11-10T10:00:00Z'), // a DLC
+        giveaway('G3', 3, '2026-10-01T10:00:00Z', 'sub'),
+        giveaway('G1', 1, '2026-01-01T10:00:00Z'),
+    ];
+
+    it('links the account and reads every page on the first sync', async () => {
+        const sg = fakeSteamgifts({[ALICE]: 'alice'}, {alice: aliceWins});
+        expect(await syncSteamgifts(deps(sg.client), 1)).toEqual({state: 'linked', username: 'alice', added: 4});
+        expect(sg.requests).toEqual([`go/user/${ALICE}`, 'alice/won/1', 'alice/won/2']);
+
+        const user = await db.selectFrom('users').selectAll().where('id', '=', 1).executeTakeFirstOrThrow();
+        expect(user).toMatchObject({sg_state: 'linked', sg_username: 'alice'});
+        expect(user.crawled_at).not.toBeNull();
+        expect(await db.selectFrom('steam_items').select(['kind', 'steam_id', 'is_dlc']).orderBy('steam_id').execute()).toEqual([
+            {kind: 'app', steam_id: 1, is_dlc: false},
+            {kind: 'sub', steam_id: 3, is_dlc: false},
+            {kind: 'app', steam_id: 5, is_dlc: false},
+            {kind: 'app', steam_id: 99, is_dlc: true},
+        ]);
+        expect(await db.selectFrom('user_wins').select('giveaway_code').where('user_id', '=', 1).orderBy('giveaway_code').execute())
+            .toEqual([{giveaway_code: 'D99'}, {giveaway_code: 'G1'}, {giveaway_code: 'G3'}, {giveaway_code: 'G5'}]);
+    });
+
+    it('later reads only until a page has nothing new', async () => {
+        const wins = {alice: [...aliceWins]};
+        const sg = fakeSteamgifts({[ALICE]: 'alice'}, wins);
+        await syncSteamgifts(deps(sg.client), 1);
+
+        sg.requests.length = 0;
+        expect(await syncSteamgifts(deps(sg.client), 1)).toMatchObject({added: 0});
+        expect(sg.requests).toEqual(['alice/won/1']);
+
+        // two new wins push the list down: page 1 is all new, page 2 has one new one
+        wins.alice.unshift(giveaway('G7', 7, '2026-11-25T10:00:00Z'), giveaway('G6', 6, '2026-11-24T10:00:00Z'),
+            giveaway('G8', 8, '2026-11-23T10:00:00Z'));
+        sg.requests.length = 0;
+        expect(await syncSteamgifts(deps(sg.client), 1)).toMatchObject({added: 3});
+        expect(sg.requests).toEqual(['alice/won/1', 'alice/won/2', 'alice/won/3']);
+    });
+
+    it('recognises wins whose link is hidden, and gives them a code shared by all winners', async () => {
+        const hidden = {...giveaway('ignored', 42, '2026-06-01T10:00:00Z'), code: null, url: null};
+        const sg = fakeSteamgifts({[ALICE]: 'alice', [BOB]: 'bob'}, {alice: [hidden, ...aliceWins], bob: [hidden]});
+        await syncSteamgifts(deps(sg.client), 1);
+        await syncSteamgifts(deps(sg.client), 2);
+        const hiddenRows = await db.selectFrom('giveaways').select(['code', 'url']).where('item_steam_id', '=', 42).execute();
+        expect(hiddenRows).toEqual([{code: expect.stringMatching(/^x-[0-9a-f]{12}$/), url: null}]);
+        expect(await db.selectFrom('user_wins').select('user_id').where('giveaway_code', '=', hiddenRows[0]!.code).orderBy('user_id').execute())
+            .toEqual([{user_id: 1}, {user_id: 2}]);
+
+        // stored earlier with its link (as the old signed-in crawler did): the hidden row is the same win
+        await db.updateTable('users').set({crawled_at: null}).where('id', '=', 1).execute();
+        const linked = giveaway('REAL1', 5, '2026-11-20T10:00:00Z');
+        const known = {...linked, code: null, url: null};
+        const sg2 = fakeSteamgifts({}, {alice: [known]});
+        expect(await syncSteamgifts(deps(sg2.client), 1)).toMatchObject({added: 0});
+    });
+
+    it('keeps no code or link of invite-only giveaways', async () => {
+        const inviteOnly = {...giveaway('SECRET', 77, '2026-05-01T10:00:00Z'), types: ['private']};
+        const sg = fakeSteamgifts({[ALICE]: 'alice'}, {alice: [inviteOnly]});
+        await syncSteamgifts(deps(sg.client), 1);
+        const rows = await db.selectFrom('giveaways').select(['code', 'url']).execute();
+        expect(rows).toEqual([{code: codeFor({...inviteOnly, code: null, url: null}), url: null}]);
+        expect(rows[0]!.code).not.toContain('SECRET');
+    });
+
+    describe('when the stored username no longer works (404)', () => {
+        beforeEach(async () => {
+            await db.updateTable('users').set({sg_state: 'linked', sg_username: 'oldname', crawled_at: new Date()})
+                .where('id', '=', 1).execute();
+        });
+
+        it('looks the account up once and reads the renamed one', async () => {
+            const sg = fakeSteamgifts({[ALICE]: 'newname'}, {newname: [giveaway('G5', 5, '2026-11-20T10:00:00Z')]});
+            expect(await syncSteamgifts(deps(sg.client), 1)).toEqual({state: 'linked', username: 'newname', added: 1});
+            expect(sg.requests).toEqual(['oldname/won/1', `go/user/${ALICE}`, 'newname/won/1']);
+            expect(await db.selectFrom('users').select('sg_username').where('id', '=', 1).executeTakeFirstOrThrow())
+                .toEqual({sg_username: 'newname'});
+        });
+
+        it('marks the account gone after one lookup', async () => {
+            const sg = fakeSteamgifts({}, {});
+            expect(await syncSteamgifts(deps(sg.client), 1)).toEqual({state: 'not_found'});
+            expect(sg.requests).toEqual(['oldname/won/1', `go/user/${ALICE}`]);
+        });
+
+        it('gives up when the name is the same: one lookup, no retry', async () => {
+            const sg = fakeSteamgifts({[ALICE]: 'oldname'}, {});
+            await expect(syncSteamgifts(deps(sg.client), 1)).rejects.toThrow(SteamgiftsHttpError);
+            expect(sg.requests).toEqual(['oldname/won/1', `go/user/${ALICE}`]);
+        });
+
+        it('looks up only once even if the new name fails too', async () => {
+            const sg = fakeSteamgifts({[ALICE]: 'newname'}, {});
+            await expect(syncSteamgifts(deps(sg.client), 1)).rejects.toThrow(SteamgiftsHttpError);
+            expect(sg.requests).toEqual(['oldname/won/1', `go/user/${ALICE}`, 'newname/won/1']);
+        });
+    });
+
+    it('marks users without a steamgifts account', async () => {
+        const sg = fakeSteamgifts({}, {});
+        expect(await syncSteamgifts(deps(sg.client), 2)).toEqual({state: 'not_found'});
+        expect(await db.selectFrom('users').select('sg_state').where('id', '=', 2).executeTakeFirstOrThrow())
+            .toEqual({sg_state: 'not_found'});
+    });
+
+    it('shares a giveaway won by several users', async () => {
+        const shared = giveaway('MULTI', 5, '2026-11-20T10:00:00Z');
+        const sg = fakeSteamgifts({[ALICE]: 'alice', [BOB]: 'bob'}, {alice: [shared], bob: [shared]});
+        await syncSteamgifts(deps(sg.client), 1);
+        await syncSteamgifts(deps(sg.client), 2);
+        expect(await db.selectFrom('giveaways').select('code').execute()).toEqual([{code: 'MULTI'}]);
+        expect(await db.selectFrom('user_wins').selectAll().orderBy('user_id').execute())
+            .toEqual([{user_id: 1, giveaway_code: 'MULTI'}, {user_id: 2, giveaway_code: 'MULTI'}]);
+    });
+});
+
+describe('syncStatuses', () => {
+    // a stand-in steamlib database with just the two tables the sync reads
+    const NAME = 'sg_timeline_steamlib_test';
+    const url = new URL(TEST_DATABASE_URL);
+    url.pathname = `/${NAME}`;
+    let steamlib: pg.Pool;
+
+    beforeAll(async () => {
+        await sql`DROP DATABASE IF EXISTS ${sql.id(NAME)} WITH (FORCE)`.execute(db);
+        await sql`CREATE DATABASE ${sql.id(NAME)}`.execute(db);
+        steamlib = new pg.Pool({connectionString: url.toString()});
+        await steamlib.query(`
+            CREATE TABLE users (id integer PRIMARY KEY, steam_id text NOT NULL);
+            CREATE TABLE user_games (user_id integer, app_id integer, status text, playtime_minutes integer);
+            INSERT INTO users VALUES (10, '${ALICE}');
+            INSERT INTO user_games VALUES (10, 5, 'FINISHED', 120), (10, 3, 'WONT_PLAY', 7), (10, 1, 'PLAYING', 1),
+                                          (10, 99, 'PLAYED', 50), (10, 1234, 'PLAYED', 9);
+        `);
+    });
+
+    afterAll(async () => {
+        await steamlib.end();
+        await sql`DROP DATABASE IF EXISTS ${sql.id(NAME)} WITH (FORCE)`.execute(db);
+    });
+
+    it('copies the statuses of won games (not DLCs, not other games)', async () => {
+        const sg = fakeSteamgifts({[ALICE]: 'alice'}, {alice: [
+            giveaway('G5', 5, '2026-11-20T10:00:00Z'), giveaway('G3', 3, '2026-10-01T10:00:00Z', 'sub'),
+            giveaway('G2', 2, '2026-09-01T10:00:00Z'), giveaway('D99', 99, '2026-08-01T10:00:00Z'),
+        ]});
+        await syncSteamgifts(deps(sg.client), 1);
+
+        const dry = await syncStatuses(db, steamlib, 1, {dryRun: true});
+        expect(dry).toMatchObject({won: 3, inSteamlib: 2});
+        expect(await db.selectFrom('user_games').selectAll().execute()).toEqual([]);
+
+        await syncStatuses(db, steamlib, 1);
+        expect(await db.selectFrom('user_games').select(['app_id', 'status', 'playtime']).orderBy('app_id').execute()).toEqual([
+            {app_id: 3, status: 'blacklisted', playtime: 7},
+            {app_id: 5, status: 'beaten', playtime: 120},
+        ]);
+        expect((await syncStatuses(db, steamlib, 1)).changed).toEqual([]); // nothing new the second time
+    });
+
+    it('leaves users without a steamlib account alone', async () => {
+        expect(await syncStatuses(db, steamlib, 2)).toEqual({won: 0, inSteamlib: 0, changed: []});
+    });
+});
+
+describe('nightly-sync task', () => {
+    it('queues users that have or may have a steamgifts account', async () => {
+        await db.updateTable('users').set({sg_state: 'linked', sg_username: 'alice'}).where('id', '=', 1).execute();
+        await db.insertInto('users').values([
+            {id: 3, steam_id: '76561198000000003', display_name: 'recent', sg_state: 'not_found', sg_checked_at: new Date()},
+            {id: 4, steam_id: '76561198000000004', display_name: 'old', sg_state: 'not_found', sg_checked_at: new Date('2026-01-01')},
+        ]).execute();
+        const queue = jobRecorder();
+        const tasks = createTaskList({...deps(fakeSteamgifts({}, {}).client), steamlib: null});
+        const helpers = {addJob: queue.addJob, logger: {info: () => {}}} as never;
+        await tasks['nightly-sync']!({}, helpers);
+        expect(queue.jobs.map((job) => job.payload).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))))
+            .toEqual([{userId: 1}, {userId: 2}, {userId: 4}]);
+    });
+});
