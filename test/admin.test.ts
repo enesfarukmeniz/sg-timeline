@@ -66,6 +66,13 @@ describe('admin', () => {
         expect(body.worker.schedules.map((s: {task: string}) => s.task)).toContain('nightly-sync');
     });
 
+    it('lists the users', async () => {
+        await (await agentFor(2)).get('/api/admin/users').expect(404);
+        const {body} = await (await agentFor(1)).get('/api/admin/users').expect(200);
+        expect(body.map((u: {steam_id: string}) => u.steam_id)).toEqual([ADMIN, USER]); // most recently seen first
+        expect(body[1]).toMatchObject({display_name: 'user', is_public: false, sg_state: 'pending', status_source: 'steamlib', wins: 0, crawled_at: null});
+    });
+
     it('lists failed syncs from the queue', async () => {
         await sql`DELETE FROM graphile_worker._private_jobs`.execute(db);
         await sql`SELECT graphile_worker.add_job('sync-user', json_build_object('userId', 2), job_key => 'sync-user:2', max_attempts => 1)`.execute(db);

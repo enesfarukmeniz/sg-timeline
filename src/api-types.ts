@@ -94,3 +94,18 @@ export interface AdminOverview {
     };
     failed_syncs: {steam_id: string; display_name: string; message: string | null; at: string | null}[];
 }
+
+// GET /api/admin/users (admins only): every user, most recently seen first
+export interface AdminUser {
+    steam_id: string;
+    display_name: string;
+    avatar_url: string | null;
+    is_public: boolean;
+    sg_state: SteamgiftsState;
+    sg_username: string | null;
+    status_source: StatusSource;
+    wins: number; // without DLCs
+    created_at: string;
+    last_seen_at: string | null;
+    crawled_at: string | null;
+}

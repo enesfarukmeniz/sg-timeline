@@ -1,0 +1,21 @@
+[Unit]
+Description=sg-timeline worker
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+User=sgtimeline
+Group=sgtimeline
+WorkingDirectory=/srv/sg-timeline
+EnvironmentFile=/etc/sg-timeline.env
+ExecStart=/usr/bin/node src/worker.ts
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/srv/sg-timeline
+
+[Install]
+WantedBy=multi-user.target

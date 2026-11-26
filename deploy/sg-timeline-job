@@ -1,0 +1,13 @@
+#!/bin/bash
+# Runs one of sg-timeline's jobs by hand, as the app user with the app's settings.
+#   sudo sg-timeline-job sync [steamid64]                    steamgifts (+ statuses) for one user or everyone
+#   sudo sg-timeline-job statuses [steamid64] [--dry-run]       statuses from each user's source (steamlib or BLAEO)
+#   sudo sg-timeline-job statistics weekly|monthly|yearly
+#   sudo sg-timeline-job win-fixer weekly|monthly|yearly
+set -euo pipefail
+job="${1:-}"; shift || true
+case "$job" in
+    sync|statuses|statistics|win-fixer) ;;
+    *) sed -n '2,6p' "$0"; exit 2 ;;
+esac
+exec sudo -u sgtimeline bash -c 'set -a; . /etc/sg-timeline.env; set +a; cd /srv/sg-timeline && exec node "src/jobs/$0.ts" "$@"' "$job" "$@"

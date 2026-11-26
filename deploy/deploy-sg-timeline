@@ -1,0 +1,39 @@
+#!/bin/bash
+# Deploys sg-timeline. GitHub Actions runs it over SSH as sgtimeline (the only command that key
+# may run); the commit to deploy comes in SSH_ORIGINAL_COMMAND and has to be on origin/master.
+set -euo pipefail
+exec 9>/run/lock/deploy-sg-timeline.lock
+flock -n 9 || { echo "another deploy is running"; exit 1; }
+
+SHA="${SSH_ORIGINAL_COMMAND:-${1:-}}"
+[[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "usage: deploy-sg-timeline <40 character commit sha>"; exit 2; }
+
+cd /srv/sg-timeline
+git fetch -q origin master
+git merge-base --is-ancestor "$SHA" origin/master || { echo "$SHA is not on master"; exit 3; }
+echo "deploying ${SHA:0:7} (running: $(git rev-parse --short HEAD))"
+git reset -q --hard "$SHA"
+
+npm ci --no-fund --no-audit --loglevel=error
+npm run -s build
+
+set -a; . /etc/sg-timeline.env; set +a
+# the state before this deploy's migrations; only the last one is kept
+pg_dump --no-owner -d sg_timeline -f /var/backups/sg-timeline/before-deploy.sql
+node src/db/migrate.ts
+
+sudo -n /usr/bin/systemctl restart sg-timeline-web
+if systemctl is-active -q sg-timeline-worker; then
+    sudo -n /usr/bin/systemctl restart sg-timeline-worker
+fi
+
+# the web app needs a moment to start: until then the port refuses connections (quietly retried)
+for _ in $(seq 1 30); do
+    if curl -fs -o /dev/null http://127.0.0.1:8082/api/health; then
+        echo "deployed $(git rev-parse --short HEAD)"
+        exit 0
+    fi
+    sleep 1
+done
+echo "the web app does not answer after the deploy"
+exit 4

@@ -1,0 +1,1 @@
+sgtimeline ALL=(root) NOPASSWD: /usr/bin/systemctl restart sg-timeline-web, /usr/bin/systemctl restart sg-timeline-worker

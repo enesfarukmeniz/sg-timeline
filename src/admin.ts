@@ -2,7 +2,7 @@ import express, {type NextFunction, type Request, type Response} from 'express';
 import {parseCrontab} from 'graphile-worker';
 import {sql} from 'kysely';
 
-import type {AdminOverview} from './api-types.ts';
+import type {AdminOverview, AdminUser, StatusSource, SteamgiftsState} from './api-types.ts';
 import type {Database} from './db/database.ts';
 import {crontab} from './worker/tasks.ts';
 
@@ -122,6 +122,33 @@ export async function adminOverview(db: Database, now: number): Promise<AdminOve
     };
 }
 
+// every user with what the admin needs to see at a glance; most recently seen first
+export async function adminUsers(db: Database): Promise<AdminUser[]> {
+    const rows = await db.selectFrom('users as u')
+        .select((eb) => [
+            'u.steam_id', 'u.display_name', 'u.avatar_url', 'u.is_public', 'u.sg_state', 'u.sg_username',
+            'u.status_source', 'u.created_at', 'u.last_seen_at', 'u.crawled_at',
+            eb.selectFrom('user_wins as w')
+                .innerJoin('giveaways as g', 'g.code', 'w.giveaway_code')
+                .innerJoin('steam_items as i', (join) =>
+                    join.onRef('i.kind', '=', 'g.item_kind').onRef('i.steam_id', '=', 'g.item_steam_id'))
+                .whereRef('w.user_id', '=', 'u.id').where('i.is_dlc', '=', false)
+                .select(sql<number>`count(*)::int`.as('n')).as('wins'),
+        ])
+        .orderBy(sql`u.last_seen_at DESC NULLS LAST`)
+        .orderBy('u.id')
+        .execute();
+    return rows.map((row) => ({
+        ...row,
+        sg_state: row.sg_state as SteamgiftsState,
+        status_source: row.status_source as StatusSource,
+        wins: row.wins ?? 0,
+        created_at: row.created_at.toISOString(),
+        last_seen_at: iso(row.last_seen_at),
+        crawled_at: iso(row.crawled_at),
+    }));
+}
+
 // the admin API; 404 for everyone who isn't an admin, as if it didn't exist
 export function adminRouter(db: Database, adminSteamIds: readonly string[], now: () => number): express.Router {
     const admins = new Set(adminSteamIds);
@@ -135,6 +162,9 @@ export function adminRouter(db: Database, adminSteamIds: readonly string[], now:
     });
     router.get('/admin/overview', async (req, res) => {
         res.json(await adminOverview(db, now()));
+    });
+    router.get('/admin/users', async (req, res) => {
+        res.json(await adminUsers(db));
     });
     return router;
 }

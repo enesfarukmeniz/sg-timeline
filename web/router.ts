@@ -22,7 +22,8 @@ export const router = createRouter({
         // the theme is for everyone; profile and account settings need a login
         {path: '/settings', component: SettingsPage},
         // admins only (ADMIN_STEAM_IDS); "page does not exist" for everyone else
-        {path: '/admin', component: AdminPage},
+        {path: '/admin', component: AdminPage, props: {tab: 'overview'}},
+        {path: '/admin/users', component: AdminPage, props: {tab: 'users'}},
         {path: '/:pathMatch(.*)*', redirect: '/'},
     ],
 });

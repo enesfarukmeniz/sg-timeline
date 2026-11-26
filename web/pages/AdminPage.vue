@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import '@fontsource/barlow-condensed/600.css';
 import '@fontsource-variable/inter/index.css';
-import {computed, onMounted, ref} from 'vue';
+import {computed, onMounted, ref, watch} from 'vue';
 
-import type {AdminOverview} from '../../src/api-types.ts';
+import type {AdminOverview, AdminUser} from '../../src/api-types.ts';
 import {fetchJson} from '../api.ts';
 import dayjs from '../dates.ts';
 import {loadSession, session} from '../session.ts';
@@ -11,7 +11,11 @@ import {loadSession, session} from '../session.ts';
 // `/admin`: a few numbers about users, steamgifts, the data and the worker (admins only; a "page
 // not found" for everyone else). Read-only: nothing here sends requests to steamgifts.
 
+const props = defineProps<{tab: 'overview' | 'users'}>();
+
 const data = ref<AdminOverview | null>(null);
+const users = ref<AdminUser[] | null>(null);
+const updatedAt = ref<string | null>(null);
 const loading = ref(false);
 const failed = ref(false);
 const isAdmin = computed(() => session.me?.is_admin === true);
@@ -19,7 +23,13 @@ const isAdmin = computed(() => session.me?.is_admin === true);
 async function load() {
     loading.value = true;
     try {
-        data.value = await fetchJson<AdminOverview>('/api/admin/overview');
+        if (props.tab === 'users') {
+            users.value = await fetchJson<AdminUser[]>('/api/admin/users');
+            updatedAt.value = new Date().toISOString();
+        } else {
+            data.value = await fetchJson<AdminOverview>('/api/admin/overview');
+            updatedAt.value = data.value.generated_at;
+        }
         failed.value = false;
     } catch {
         failed.value = true;
@@ -34,6 +44,17 @@ onMounted(async () => {
         await load();
     }
 });
+watch(() => props.tab, () => { if (isAdmin.value) void load(); });
+
+// users tab: a filter over name, steam id and steamgifts name
+const filter = ref('');
+const shownUsers = computed(() => {
+    const term = filter.value.trim().toLowerCase();
+    return (users.value ?? []).filter((user) => !term || [user.display_name, user.steam_id, user.sg_username ?? '']
+        .some((value) => value.toLowerCase().includes(term)));
+});
+const SG_STATE_TEXT: Record<AdminUser['sg_state'], string> = {linked: 'linked', pending: 'not looked up yet', not_found: 'no account'};
+const SOURCE_TEXT: Record<AdminUser['status_source'], string> = {steamlib: 'steamlib', blaeo: 'BLAEO', none: 'not synced'};
 
 const n = (value: number) => value.toLocaleString('en-US');
 const ago = (time: string | null) => {
@@ -69,12 +90,64 @@ const statusShare = computed(() => {
     <main v-else-if="isAdmin" class="admin-page">
         <header class="head">
             <h1>Admin</h1>
-            <span v-if="data" class="muted updated">Updated {{ ago(data.generated_at) }}</span>
+            <span v-if="updatedAt" class="muted updated">Updated {{ ago(updatedAt) }}</span>
             <button type="button" class="button" :disabled="loading" @click="load">
                 <i class="fa fa-refresh" :class="{'fa-spin': loading}"></i> Refresh
             </button>
         </header>
 
+        <nav class="tabs" aria-label="Admin">
+            <RouterLink to="/admin" class="tab" :class="{on: tab === 'overview'}">Overview</RouterLink>
+            <RouterLink to="/admin/users" class="tab" :class="{on: tab === 'users'}">Users</RouterLink>
+        </nav>
+
+        <template v-if="tab === 'users'">
+            <p v-if="!users && failed" class="muted">The users couldn't be loaded. Try Refresh.</p>
+            <section v-else-if="users" class="card">
+                <div class="users-head">
+                    <input v-model="filter" type="search" class="filter" placeholder="Filter by name, Steam ID or steamgifts name"
+                           aria-label="Filter users">
+                    <span class="muted">{{ n(shownUsers.length) }} of {{ n(users.length) }} users</span>
+                </div>
+                <table>
+                    <thead>
+                        <tr>
+                            <th scope="col">User</th>
+                            <th scope="col">steamgifts</th>
+                            <th scope="col">Statuses from</th>
+                            <th scope="col" class="num">Wins</th>
+                            <th scope="col">Last seen</th>
+                            <th scope="col">Last read</th>
+                            <th scope="col">Joined</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="user in shownUsers" :key="user.steam_id">
+                            <th scope="row">
+                                <RouterLink :to="`/u/${user.steam_id}`" class="user">
+                                    <img v-if="user.avatar_url" class="avatar" :src="user.avatar_url" alt="">
+                                    <span>{{ user.display_name }}</span>
+                                </RouterLink>
+                                <i v-if="!user.is_public" class="fa fa-lock muted" title="Private profile"></i>
+                                <div class="muted steam-id">{{ user.steam_id }}</div>
+                            </th>
+                            <td>
+                                <a v-if="user.sg_state === 'linked'" target="_blank"
+                                   :href="`https://www.steamgifts.com/go/user/${user.steam_id}`">{{ user.sg_username }}</a>
+                                <span v-else class="muted">{{ SG_STATE_TEXT[user.sg_state] }}</span>
+                            </td>
+                            <td>{{ SOURCE_TEXT[user.status_source] }}</td>
+                            <td class="num">{{ n(user.wins) }}</td>
+                            <td>{{ ago(user.last_seen_at) }}</td>
+                            <td>{{ ago(user.crawled_at) }}</td>
+                            <td>{{ dayjs(user.created_at).format('D MMM YYYY') }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </section>
+        </template>
+
+        <template v-else>
         <p v-if="!data && failed" class="muted">The overview couldn't be loaded. Try Refresh.</p>
         <div v-else-if="data" class="cards">
             <section class="card" aria-labelledby="ad-users">
@@ -189,6 +262,7 @@ const statusShare = computed(() => {
                 </table>
             </section>
         </div>
+        </template>
     </main>
 </template>
 
@@ -381,6 +455,64 @@ tbody th {
 
 .button:hover {
     background: var(--surface-3);
+}
+
+.tabs {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid var(--border);
+}
+
+.tab {
+    margin-bottom: -1px;
+    padding: 6px 14px;
+    color: var(--muted);
+    text-decoration: none;
+    border-bottom: 2px solid transparent;
+}
+
+.tab:hover {
+    color: var(--text);
+    text-decoration: none;
+}
+
+.tab.on {
+    color: var(--text);
+    border-bottom-color: var(--accent);
+}
+
+.users-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.filter {
+    flex: 1;
+    max-width: 360px;
+    padding: 5px 10px;
+    color: var(--text);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+}
+
+.user {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.avatar {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+}
+
+.steam-id {
+    font-size: 11px;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
 }
 
 .not-found {
