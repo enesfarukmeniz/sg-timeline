@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>SG Timeline</title>
+    <meta name="viewport" content="width=device-width">
+    <link rel="shortcut icon" type="image/x-icon" href="/favicon.ico"/>
+    <script>
+        // the theme before the first paint (same rules as web/theme.ts)
+        try {
+            var saved = localStorage.getItem('sg-timeline.theme');
+            var dark = saved === 'dark' || (saved !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+            document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        } catch (e) {}
+    </script>
+</head>
+<body>
+<div id="app"></div>
+<script type="module" src="/main.ts"></script>
+</body>
+</html>

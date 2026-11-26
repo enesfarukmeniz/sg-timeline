@@ -1,0 +1,210 @@
+/*
+ * Theme tokens. Light keeps the original look. Dark: near-neutral surfaces (no blue cast), and
+ * its own steps of the four status colors, checked with the dataviz palette validator on the dark
+ * page (lightness band, colorblind separation 13 dE, contrast >= 3:1) and for text contrast on
+ * every card tint (text >= 10:1, muted >= 4.5:1). Applied by <html data-theme> (web/theme.ts).
+ */
+
+:root {
+    --page: aliceblue;
+    --surface: #ffffff;
+    --surface-2: #f3f6f9;
+    --surface-3: #e2e8ee;
+    --border: #d4dbe3;
+    --line: #cccccc;
+    --text: #333333;
+    --muted: #6b7a8c;
+    --link: #337ab7;
+    --accent: #337ab7;
+    --danger: #c9302c;
+    --danger-soft: #f9e3e2;
+    --switch-off: #c3ccd6;
+}
+
+html[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #191c20;
+    --surface: #23262b;
+    --surface-2: #2b2f35;
+    --surface-3: #353a41;
+    --border: #3e434b;
+    --line: #3e434b;
+    --text: #eceef1;
+    --muted: #a0a6ae;
+    --link: #6cb4f2;
+    /* status colors, dark steps (chart bars, badges) */
+    --beaten: #54b05a;
+    --blacklisted: #bd3838;
+    --backlog: #4081d2;
+    --active: #ca8a10;
+    /* card tints: 16% of the status color in the surface, edges 45% */
+    --beaten-tint: #2b3c33;
+    --beaten-edge: #396440;
+    --blacklisted-tint: #3c292d;
+    --blacklisted-edge: #682e31;
+    --active-tint: #3e3627;
+    --active-edge: #6e531f;
+    --accent: #4a9de6;
+    --danger: #e05252;
+    --danger-soft: #3a1d20;
+    --switch-off: #3b4352;
+}
+
+html[data-theme="dark"] body {
+    background-color: var(--page);
+    color: var(--text);
+}
+
+html[data-theme="dark"] a {
+    color: var(--link);
+}
+
+html[data-theme="dark"] a.giveaway-link {
+    color: inherit;
+}
+
+html[data-theme="dark"] .text-muted,
+html[data-theme="dark"] .help-block {
+    color: var(--muted);
+}
+
+html[data-theme="dark"] .text-danger {
+    color: var(--danger);
+}
+
+/* timeline */
+html[data-theme="dark"] .timeline:before {
+    background-color: var(--line);
+}
+
+html[data-theme="dark"] timeline-panel {
+    background-color: var(--surface);
+    border-color: var(--border);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+html[data-theme="dark"] timeline-panel:before {
+    border-left-color: var(--border);
+    border-right-color: var(--border);
+}
+
+/* status cards: a tint of the status color, with an edge of it (backlog stays plain, as in light) */
+html[data-theme="dark"] timeline-panel.beaten {
+    background-color: var(--beaten-tint);
+    border-color: var(--beaten-edge);
+}
+
+html[data-theme="dark"] timeline-panel.blacklisted {
+    background-color: var(--blacklisted-tint);
+    border-color: var(--blacklisted-edge);
+}
+
+html[data-theme="dark"] timeline-panel.active {
+    background-color: var(--active-tint);
+    border-color: var(--active-edge);
+}
+
+/* badges in the dark status steps; trophies a touch softer than pure white */
+html[data-theme="dark"] timeline-badge {
+    color: #dde1e6;
+}
+
+html[data-theme="dark"] timeline-badge.success {
+    background-color: var(--beaten) !important;
+}
+
+html[data-theme="dark"] timeline-badge.danger {
+    background-color: var(--blacklisted) !important;
+}
+
+html[data-theme="dark"] timeline-badge.primary {
+    background-color: var(--backlog) !important;
+}
+
+html[data-theme="dark"] timeline-badge.warning {
+    background-color: var(--active) !important;
+}
+
+html[data-theme="dark"] timeline-badge.sort,
+html[data-theme="dark"] timeline-badge.default {
+    background-color: #5d636c !important;
+}
+
+html[data-theme="dark"] timeline-badge {
+    box-shadow: 0 0 0 4px var(--page), inset 0 2px 0 rgba(0, 0, 0, 0.08), 0 3px 0 4px rgba(0, 0, 0, 0.25);
+}
+
+html[data-theme="dark"] .buttons timeline-badge.marked {
+    opacity: 0.45;
+}
+
+/* giveaway type labels: the steamgifts ones, darker */
+html[data-theme="dark"] .sg-icon {
+    color: var(--muted);
+    border-color: var(--border);
+    text-shadow: none;
+}
+
+html[data-theme="dark"] .group-ga {
+    background-image: linear-gradient(#3e5a26 0%, #33491f 100%);
+    border-color: #4c6b30 #415c29 #364d22 #46632c !important;
+    color: #cde8ac;
+}
+
+html[data-theme="dark"] .whitelist-ga {
+    background-image: linear-gradient(#323f60 0%, #2a3551 100%);
+    border-color: #40507a #384669 #2f3b59 #3b4a70 !important;
+    color: #c3d0f0;
+}
+
+html[data-theme="dark"] .private-ga,
+html[data-theme="dark"] .region-ga {
+    background-image: linear-gradient(var(--surface-3) 0%, var(--surface-2) 100%);
+    border-color: var(--border) !important;
+    color: #c4cbd5;
+}
+
+html[data-theme="dark"] .level-ga {
+    background-image: linear-gradient(#2f3b24 0%, #28321f 100%) !important;
+    border-color: #3f5030 #38472b #2f3c25 #3b4a2d !important;
+    color: #b3d18c !important;
+}
+
+html[data-theme="dark"] .carousel-control {
+    color: var(--link);
+}
+
+/* buttons and menus */
+
+html[data-theme="dark"] .btn-default {
+    background-color: var(--surface-2);
+    border-color: var(--border);
+    color: var(--text);
+}
+
+html[data-theme="dark"] .btn-default:hover,
+html[data-theme="dark"] .btn-default:focus {
+    background-color: var(--surface-3);
+    border-color: var(--border);
+    color: var(--text);
+}
+
+html[data-theme="dark"] .dropdown-menu {
+    background-color: var(--surface-2);
+    border-color: var(--border);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+}
+
+html[data-theme="dark"] .dropdown-menu > li > a {
+    color: var(--text);
+}
+
+html[data-theme="dark"] .dropdown-menu > li > a:hover,
+html[data-theme="dark"] .dropdown-menu > li > a:focus {
+    background-color: var(--surface-3);
+    color: var(--text);
+}
+
+html[data-theme="dark"] .dropdown-menu .divider {
+    background-color: var(--border);
+}
