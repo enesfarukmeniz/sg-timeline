@@ -94,6 +94,10 @@ describe('GET /api/users/:steamId/statistics/:period', () => {
     });
 });
 
+it('answers the health check', async () => {
+    expect((await request(app).get('/api/health').expect(200)).body).toEqual({ok: true});
+});
+
 it('answers unknown API paths with 404', async () => {
     await request(app).get('/api/nothing').expect(404);
 });

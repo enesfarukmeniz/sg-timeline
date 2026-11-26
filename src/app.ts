@@ -39,6 +39,12 @@ export function createApp(db: Database, options: AppOptions): express.Express {
         res.setHeader('Cache-Control', 'no-store');
         next();
     });
+    // for the deploy script and monitoring: the app runs and reaches its database
+    api.get('/health', async (req, res) => {
+        await sql`SELECT 1`.execute(db);
+        res.json({ok: true});
+    });
+
     api.use(auth.router);
     api.use(adminRouter(db, options.adminSteamIds ?? [], options.now ?? Date.now));
 

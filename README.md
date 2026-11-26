@@ -54,3 +54,15 @@ Invite-only giveaways show no link to visitors who aren't signed in; those wins 
 The same work by hand: `npm run sync [-- <steamid64>]`, `npm run steamlib-sync [-- --dry-run]`,
 `npm run statistics:weekly|monthly|yearly`, `npm run win-fixer:weekly|monthly|yearly`.
 Don't run `sync` while the worker is syncing.
+
+## Deploy
+
+A push to `master` runs `.github/workflows/ci.yml`: typecheck, tests and build, then the deploy job
+connects to the droplet as `sgtimeline` with a key that may only run
+`/usr/local/bin/deploy-sg-timeline <commit>`. That script checks the commit is on `origin/master`,
+checks it out in `/srv/sg-timeline`, runs `npm ci` and the build, dumps the database to
+`/var/backups/sg-timeline/before-deploy.sql` (the last one only), runs the migrations, restarts
+`sg-timeline-web` (and `sg-timeline-worker` if it runs) and waits for `/api/health`.
+
+Settings on the server: `/etc/sg-timeline.env`. Repository secrets: `DEPLOY_HOST`, `DEPLOY_PORT`,
+`DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`.
