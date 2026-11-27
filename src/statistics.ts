@@ -1,4 +1,5 @@
 import type {ManipulateType, OpUnitType} from 'dayjs';
+import {sql} from 'kysely';
 
 import {type Dayjs, dayjs} from './dates.ts';
 import type {Database} from './db/database.ts';
@@ -7,13 +8,14 @@ import {GAME_STATUSES, type GameStatus, type PeriodName, type StatisticsRow} fro
 export interface Period {
     unit: OpUnitType | 'isoWeek';
     length: [number, ManipulateType];
+    trunc: 'week' | 'month' | 'year'; // PostgreSQL's date_trunc for the same start
 }
 
 // all in UTC: weeks start on Monday (ISO), months on the 1st, years on January 1st
 export const PERIODS: Record<PeriodName, Period> = {
-    weekly: {unit: 'isoWeek', length: [7, 'day']},
-    monthly: {unit: 'month', length: [1, 'month']},
-    yearly: {unit: 'year', length: [1, 'year']},
+    weekly: {unit: 'isoWeek', length: [7, 'day'], trunc: 'week'},
+    monthly: {unit: 'month', length: [1, 'month'], trunc: 'month'},
+    yearly: {unit: 'year', length: [1, 'year'], trunc: 'year'},
 };
 
 export function periodStart(period: Period, date: Dayjs = dayjs.utc()): Dayjs {
@@ -49,13 +51,25 @@ export async function statusCounts(db: Database, userId: number): Promise<Record
     return counts;
 }
 
+// wins from start up to (not including) end
 export async function winsBetween(db: Database, userId: number, start: Dayjs, end: Dayjs): Promise<number> {
     const row = await countedWins(db, userId)
         .where('g.ended_at', '>=', start.toDate())
-        .where('g.ended_at', '<=', end.toDate())
+        .where('g.ended_at', '<', end.toDate())
         .select((eb) => eb.fn.countAll<number>().as('count'))
         .executeTakeFirstOrThrow();
     return row.count;
+}
+
+// wins per period start ('YYYY-MM-DD'), for the periods with any
+export async function winsPerPeriod(db: Database, userId: number, period: Period): Promise<Map<string, number>> {
+    // a literal (one of three fixed units), so SELECT and GROUP BY are the same expression
+    const start = sql<string>`to_char(date_trunc(${sql.lit(period.trunc)}, g.ended_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD')`;
+    const rows = await countedWins(db, userId)
+        .select((eb) => [start.as('start'), eb.fn.countAll<number>().as('wins')])
+        .groupBy(start)
+        .execute();
+    return new Map(rows.map((row) => [row.start, row.wins]));
 }
 
 export async function computeStatistics(db: Database, userId: number, period: Period, start: Dayjs): Promise<StatisticsRow> {

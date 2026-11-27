@@ -68,18 +68,19 @@ export interface Win {
     playtime: number | null; // minutes
 }
 
+// the statuses are null (unknown) for periods before the user's first nightly snapshot
 export interface StatisticsRow {
     statistics_date: string; // 'YYYY-MM-DD', first day of the period
     win: number;
-    beaten: number;
-    blacklisted: number;
-    backlog: number;
-    active: number;
+    beaten: number | null;
+    blacklisted: number | null;
+    backlog: number | null;
+    active: number | null;
 }
 
 export interface StatisticsResponse {
     current: StatisticsRow; // the running period, computed now
-    history: StatisticsRow[]; // stored finished periods, newest first
+    history: StatisticsRow[]; // finished periods, newest first
 }
 
 // GET /api/admin/overview (admins only): everything the admin page shows

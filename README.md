@@ -65,8 +65,9 @@ The worker (Graphile Worker, queue in the `graphile_worker` schema) runs:
   minutes later.
 - **nightly-sync** at 01:00 UTC: queues sync-user for every user (users without a steamgifts
   account are looked up again weekly).
-- **fix-wins** at 01:10 and **store-statistics** at 01:15 (weekly on Mondays, monthly on the 1st,
-  yearly on January 1st).
+- **fix-wins** at 01:10: every finished period of every user, with its wins counted from the
+  giveaway dates; **store-statistics** at 01:15: the status snapshot of the period that just ended
+  (weekly on Mondays, monthly on the 1st, yearly on January 1st).
 
 Steamgifts only answers the whitelisted server IP: run the worker there, or locally through its VPN.
 Invite-only giveaways show no link to visitors who aren't signed in; those wins are stored without one.

@@ -5,7 +5,7 @@ import type {SteamgiftsClient} from '../clients/steamgifts.ts';
 import type {Database} from '../db/database.ts';
 import {PERIOD_NAMES} from '../shared/api.ts';
 import {checkDlcs, describeDlcCheck} from '../sync/dlcs.ts';
-import {fixWins, storeStatistics} from '../sync/statistics.ts';
+import {fixWins, rebuildWins, storeStatistics} from '../sync/statistics.ts';
 import {syncSteamgifts} from '../sync/steamgifts.ts';
 import {describeStatusSync, type StatusSources, syncStatuses} from '../sync/statuses.ts';
 
@@ -88,6 +88,10 @@ export function createTaskList(deps: TaskDeps): TaskList {
             const result = await syncSteamgifts({...deps, log, signal: helpers.abortSignal}, userId, fromPage);
             if (result && result.state !== 'not_found' && result.added > 0) {
                 await addCheckDlcsJob(helpers.addJob);
+                // the charts' past periods (a new user has none stored yet)
+                for (const name of PERIOD_NAMES) {
+                    await rebuildWins(db, userId, name);
+                }
             }
             if (result?.state === 'interrupted') {
                 // the worker is stopping: the next one continues from where this one stopped
@@ -136,9 +140,9 @@ export function createTaskList(deps: TaskDeps): TaskList {
             }
         },
 
-        async [TASK.fixWins](payload: unknown) {
+        async [TASK.fixWins](payload: unknown, helpers: JobHelpers) {
             const {period} = periodPayload.parse(payload);
-            await fixWins(db, period);
+            helpers.logger.info(`${period} wins: ${await fixWins(db, period)} periods added or recounted`);
         },
     };
 }

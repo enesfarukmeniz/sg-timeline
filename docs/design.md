@@ -81,9 +81,11 @@ Games without any status are shown grey and are not counted in the status bars.
 
 ## Statistics
 
-Every night the previous week (from Monday), month and year are stored for each linked user: the
-wins in that period and the status counts at that moment. The wins of the latest stored periods are
-recounted for a while, because wins can show up late. The running period is computed on request.
+Every finished week (from Monday), month and year of a user is stored, from their first win on, with
+its wins counted from the giveaway dates. The status counts of a period are a snapshot taken the
+night after it ends; periods before the user signed up have none (unknown, shown without bars). The
+wins are counted again every night (they can show up late) and after every sync with new wins, so a
+new user's charts have their past right away. The running period is computed on request.
 
 ## Sign-in
 

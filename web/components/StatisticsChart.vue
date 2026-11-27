@@ -43,7 +43,8 @@ const props = defineProps<{title: string; labels: string[]; rows: StatisticsRow[
 const canvas = useTemplateRef<HTMLCanvasElement>('canvas');
 let chart: Chart | undefined;
 
-const column = (key: Count) => props.rows.map((row) => row[key] ?? 0);
+// statuses are null for periods before the first nightly snapshot: no bar there
+const column = (key: Count) => props.rows.map((row) => row[key]);
 
 function bars(label: string, key: Count, color: string, hoverColor: string, stack: string): ChartDataset<'bar'> {
     return {
@@ -55,9 +56,9 @@ function bars(label: string, key: Count, color: string, hoverColor: string, stac
 function draw() {
     chart?.destroy();
     const colors = PALETTE[theme.value];
-    const totals = props.rows.map((row) => row.blacklisted + row.beaten + row.backlog + row.active);
+    const totals = props.rows.map((row) => (row.blacklisted ?? 0) + (row.beaten ?? 0) + (row.backlog ?? 0) + (row.active ?? 0));
     // headroom above the highest win count, so the line never touches the top of the chart
-    const winsMax = Math.max(1, Math.ceil(Math.max(0, ...column('win')) * 1.25));
+    const winsMax = Math.max(1, Math.ceil(Math.max(0, ...props.rows.map((row) => row.win)) * 1.25));
 
     chart = new Chart(canvas.value!, {
         type: 'bar',
@@ -107,6 +108,7 @@ function draw() {
                     },
                 },
                 tooltip: {
+                    filter: (item) => item.raw !== null,
                     titleFont: {size: 14},
                     bodyFont: {weight: 'bold'},
                     multiKeyBackground: '#000',

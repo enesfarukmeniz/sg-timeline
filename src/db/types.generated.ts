@@ -33,10 +33,10 @@ export interface Sessions {
 }
 
 export interface Statistics {
-  active: Generated<number>;
-  backlog: Generated<number>;
-  beaten: Generated<number>;
-  blacklisted: Generated<number>;
+  active: number | null;
+  backlog: number | null;
+  beaten: number | null;
+  blacklisted: number | null;
   period: PeriodName;
   statistics_date: string;
   user_id: number;

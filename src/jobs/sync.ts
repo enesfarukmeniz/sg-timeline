@@ -1,7 +1,9 @@
 // The worker's sync by hand: steamgifts account, won giveaways and statuses.
 // usage: node dist/jobs/sync.js [steamid64]   (without an id: everyone the nightly sync takes)
 // Not while the worker is syncing: steamgifts should see one request stream at a time.
+import {PERIOD_NAMES} from '../shared/api.ts';
 import {checkDlcs, describeDlcCheck} from '../sync/dlcs.ts';
+import {rebuildWins} from '../sync/statistics.ts';
 import {syncSteamgifts} from '../sync/steamgifts.ts';
 import {describeStatusSync, syncStatuses} from '../sync/statuses.ts';
 import {createTaskDeps} from '../worker/deps.ts';
@@ -25,6 +27,9 @@ await run('sync', async (db, config) => {
             const result = await syncSteamgifts({...deps, log}, user.id);
             if (result?.state === 'linked') {
                 log(describeDlcCheck(await checkDlcs({db, isDlc: deps.isDlc, log})));
+                for (const name of PERIOD_NAMES) {
+                    await rebuildWins(db, user.id, name);
+                }
                 log(`${user.steam_id}: ${describeStatusSync(await syncStatuses(db, deps.statusSources, user.id))}`);
             }
         }
