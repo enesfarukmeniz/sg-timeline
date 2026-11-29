@@ -160,7 +160,7 @@ const statusShare = computed(() => {
                                 <a :href="row.store_url" target="_blank" rel="noopener">{{ plainName(row.name) || `sub ${row.steam_id}` }}</a>
                                 <div class="muted steam-id">
                                     sub {{ row.steam_id }} ·
-                                    <a :href="`https://steamdb.info/sub/${row.steam_id}/`" target="_blank" rel="noopener"
+                                    <a :href="`https://steamdb.info/sub/${row.steam_id}/apps/`" target="_blank" rel="noopener"
                                        title="The games in this package, on SteamDB">SteamDB</a>
                                 </div>
                             </th>
