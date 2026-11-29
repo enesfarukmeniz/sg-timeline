@@ -31,24 +31,29 @@ export async function storeStatistics(db: Database, name: PeriodName, now = dayj
 }
 
 // Every finished period of a user from their first win on, with its wins counted from the giveaway
-// dates (wins can show up late). New periods get unknown statuses; stored statuses stay. Returns
-// how many rows were added or changed.
+// dates (wins can show up late). New periods get unknown statuses; stored statuses stay. Periods
+// before the first win (it became a DLC) count none. Returns how many rows were added or changed.
 export async function rebuildWins(db: Database, userId: number, name: PeriodName, now = dayjs.utc()): Promise<number> {
     const period = PERIODS[name];
     const wins = await winsPerPeriod(db, userId, period);
-    if (!wins.size) {
-        return 0;
+    const first = [...wins.keys()].sort()[0];
+    const emptied = await db.updateTable('statistics').set({win: 0})
+        .where('user_id', '=', userId).where('period', '=', name).where('win', '!=', 0)
+        .$if(first !== undefined, (qb) => qb.where('statistics_date', '<', first!))
+        .executeTakeFirst();
+    let changed = Number(emptied.numUpdatedRows);
+    if (!first) {
+        return changed;
     }
     const current = periodStart(period, now);
     const rows = [];
-    for (let start = dayjs.utc([...wins.keys()].sort()[0]); start.isBefore(current); start = start.add(...period.length)) {
+    for (let start = dayjs.utc(first); start.isBefore(current); start = start.add(...period.length)) {
         const date = start.format('YYYY-MM-DD');
         rows.push({
             user_id: userId, period: name, statistics_date: date, win: wins.get(date) ?? 0,
             beaten: null, blacklisted: null, backlog: null, active: null,
         });
     }
-    let changed = 0;
     for (let i = 0; i < rows.length; i += 500) {
         const result = await db.insertInto('statistics')
             .values(rows.slice(i, i + 500))

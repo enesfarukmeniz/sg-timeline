@@ -128,4 +128,25 @@ describe('admin', () => {
         ]});
         await (await agentFor(2)).get('/api/admin/packages').expect(404);
     });
+
+    it('counts a package of only DLCs as a DLC', async () => {
+        await db.insertInto('steam_items').values(
+            {kind: 'sub', steam_id: 13771, app_id: 13771, name: 'Worms Reloaded: GOTY Upgrade', store_url: 'https://store/sub/13771'},
+        ).execute();
+        await db.insertInto('giveaways').values(
+            {code: 'WR', item_kind: 'sub', item_steam_id: 13771, creator_name: 'x', creator_profile_url: 'x', ended_at: new Date('2020-01-01')},
+        ).execute();
+        await db.insertInto('user_wins').values({user_id: 1, giveaway_code: 'WR'}).execute();
+        await db.insertInto('statistics').values({user_id: 1, period: 'yearly', statistics_date: '2020-01-01', win: 1}).execute();
+        const admin = await agentFor(1);
+        expect((await admin.get(`/api/users/${ADMIN}/wins`).expect(200)).body).toHaveLength(1);
+
+        await admin.post('/api/admin/packages/13771/dlc').expect(204);
+        await admin.post('/api/admin/packages/1/dlc').expect(404);
+        await (await agentFor(2)).post('/api/admin/packages/13771/dlc').expect(404);
+        expect((await admin.get('/api/admin/packages').expect(200)).body).toEqual([]);
+        expect((await admin.get(`/api/users/${ADMIN}/wins`).expect(200)).body).toEqual([]);
+        // the chart history is recounted without it
+        expect(await db.selectFrom('statistics').select(['period', 'win']).execute()).toEqual([{period: 'yearly', win: 0}]);
+    });
 });

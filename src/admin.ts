@@ -203,13 +203,26 @@ export async function setPackageApps(db: Database, steamId: number, apps: {app_i
             .set({app_id: first ?? steamId, ...(!item.image_url && first ? {image_url: capsule(first)} : {})})
             .where('kind', '=', 'sub').where('steam_id', '=', steamId)
             .execute();
-        const winners = await trx.selectFrom('user_wins as w')
-            .innerJoin('giveaways as g', 'g.code', 'w.giveaway_code')
-            .select('w.user_id').distinct()
-            .where('g.item_kind', '=', 'sub').where('g.item_steam_id', '=', steamId)
-            .execute();
-        return winners.map((row) => row.user_id);
+        return packageWinners(trx, steamId);
     });
+}
+
+async function packageWinners(db: Database, steamId: number): Promise<number[]> {
+    const rows = await db.selectFrom('user_wins as w')
+        .innerJoin('giveaways as g', 'g.code', 'w.giveaway_code')
+        .select('w.user_id').distinct()
+        .where('g.item_kind', '=', 'sub').where('g.item_steam_id', '=', steamId)
+        .execute();
+    return rows.map((row) => row.user_id);
+}
+
+// a package of only DLCs or soundtracks: counted as a DLC from now on (off the timeline, the charts
+// and the Packages tab). Returns its winners, or null for an unknown package.
+export async function markPackageDlc(db: Database, steamId: number): Promise<number[] | null> {
+    const updated = await db.updateTable('steam_items').set({is_dlc: true})
+        .where('kind', '=', 'sub').where('steam_id', '=', steamId)
+        .executeTakeFirst();
+    return updated.numUpdatedRows ? packageWinners(db, steamId) : null;
 }
 
 // every user, most recently seen first

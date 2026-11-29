@@ -1,9 +1,11 @@
 import express, {type NextFunction, type Request, type Response} from 'express';
 import {z} from 'zod';
 
-import {adminOverview, adminPackages, adminUsers, setPackageApps} from '../../admin.ts';
+import {adminOverview, adminPackages, adminUsers, markPackageDlc, setPackageApps} from '../../admin.ts';
 import type {SteamClient} from '../../clients/steam.ts';
 import type {Database} from '../../db/database.ts';
+import {PERIOD_NAMES} from '../../shared/api.ts';
+import {rebuildWins} from '../../sync/statistics.ts';
 import {addSyncStatusesJob, type AddJob} from '../../worker/tasks.ts';
 import {HttpError, notFound} from '../errors.ts';
 
@@ -61,6 +63,23 @@ export function adminRoutes({db, adminSteamIds, addJob, steam, now, steamStoreDe
             await addSyncStatusesJob(addJob, userId).catch((error: Error) => {
                 console.error(`could not queue a status sync for user ${userId}: ${error.message}`);
             });
+        }
+        res.status(204).end();
+    });
+    // a package holding only DLCs or soundtracks becomes a DLC; its winners' chart history is recounted
+    router.post('/admin/packages/:steamId/dlc', async (req, res) => {
+        const steamId = Number(req.params.steamId);
+        if (!Number.isInteger(steamId)) {
+            throw new HttpError(400, 'invalid package');
+        }
+        const winners = await markPackageDlc(db, steamId);
+        if (!winners) {
+            throw notFound();
+        }
+        for (const userId of winners) {
+            for (const name of PERIOD_NAMES) {
+                await rebuildWins(db, userId, name);
+            }
         }
         res.status(204).end();
     });

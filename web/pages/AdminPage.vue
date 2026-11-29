@@ -74,6 +74,23 @@ async function savePackage(row: AdminPackage) {
     }
 }
 
+// a package of only DLCs or soundtracks: off the list, the timeline and the charts
+async function markDlc(row: AdminPackage) {
+    if (!confirm(`Count ${plainName(row.name) || `sub ${row.steam_id}`} as a DLC? It leaves the timeline and the charts.`)) {
+        return;
+    }
+    saving.value = row.steam_id;
+    packageError.value = null;
+    try {
+        await sendJson('POST', `/api/admin/packages/${row.steam_id}/dlc`);
+        await load();
+    } catch {
+        packageError.value = {steamId: row.steam_id, text: 'Could not mark it'};
+    } finally {
+        saving.value = null;
+    }
+}
+
 // users tab: a filter over name, steam id and steamgifts name
 const filter = ref('');
 const shownUsers = computed(() => {
@@ -137,7 +154,7 @@ const statusShare = computed(() => {
                 <p v-if="tab === 'packages'" class="muted packages-help">
                     A package (a Steam sub) has no status until its games are known. Type their app ids (the number in
                     store.steampowered.com/app/<b>…</b>; SteamDB lists a package's games); a package with several games gets
-                    the status most of them have and their playtime added up. Once saved, it moves to Matched.
+                    the status most of them have and their playtime added up. Once saved, it moves to Matched. One holding only DLCs or soundtracks: <em>Only DLC</em> counts it as a DLC, off the timeline and the charts.
                 </p>
                 <p v-else class="muted packages-help">
                     The packages whose games are set. Change the app ids to correct them; emptied, a package goes back to
@@ -162,6 +179,12 @@ const statusShare = computed(() => {
                                     sub {{ row.steam_id }} ·
                                     <a :href="`https://steamdb.info/sub/${row.steam_id}/apps/`" target="_blank" rel="noopener"
                                        title="The games in this package, on SteamDB">SteamDB</a>
+                                    <template v-if="tab === 'packages'">
+                                        ·
+                                        <button type="button" class="link-button" :disabled="saving === row.steam_id"
+                                                title="Only DLCs or soundtracks in it: count it as a DLC, off the timeline and the charts"
+                                                @click="markDlc(row)">Only DLC</button>
+                                    </template>
                                 </div>
                             </th>
                             <td class="num wins">{{ n(row.wins) }}<span class="phone-only"> {{ row.wins === 1 ? 'win' : 'wins' }}</span></td>
@@ -686,6 +709,19 @@ tbody th {
     font-size: 11px;
     font-weight: 400;
     font-variant-numeric: tabular-nums;
+}
+
+.link-button {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: var(--link);
+    cursor: pointer;
+}
+
+.link-button:hover:not(:disabled) {
+    text-decoration: underline;
 }
 
 .not-found {
