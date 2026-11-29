@@ -28,7 +28,7 @@ if (config.NODE_ENV === 'development') {
     const viteConfigUrl = new URL('../vite.config.ts', import.meta.url).href;
     const {default: viteConfig} = await import(viteConfigUrl);
     // inline (configFile: false), so Vite writes no temporary config file next to it
-    const vite = await createServer({...viteConfig, configFile: false, server: {middlewareMode: true}, appType: 'spa'});
+    const vite = await createServer({...viteConfig, configFile: false, server: {middlewareMode: true, allowedHosts: [new URL(config.PUBLIC_URL).hostname]}, appType: 'spa'});
     app.use(vite.middlewares);
 } else {
     // the built frontend, next to this file in dist/ (npm run build)
