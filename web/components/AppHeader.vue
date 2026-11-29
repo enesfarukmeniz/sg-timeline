@@ -56,7 +56,11 @@ onMounted(() => void loadSession());
 </template>
 
 <style scoped>
+/* stays at the top while the page scrolls */
 .app-header {
+    position: sticky;
+    top: 0;
+    z-index: 1000;
     display: flex;
     align-items: center;
     gap: 14px;
