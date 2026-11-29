@@ -45,7 +45,25 @@ interface TimelineEvent extends Omit<Win, 'name' | 'creator_name' | 'image_url' 
     win_date: string;
     playtime_text: string;
     games: PackageGameRow[];
+    mix: {badge: Badge; share: number}[]; // empty unless the package's games differ in status
 }
+
+// a package whose games have different statuses: each status's share of its games, in filter order
+function statusMix(games: PackageGameRow[]): {badge: Badge; share: number}[] {
+    const order: Badge[] = [...FILTERS.map((f) => f.badge), 'default'];
+    const mix = order.map((badge) => ({badge, share: games.filter((g) => g.badge === badge).length / games.length}))
+        .filter((part) => part.share > 0);
+    return mix.length > 1 ? mix : [];
+}
+
+// each status a hard-edged part as big as its share: slices of the trophy, bands across the card
+function hardStops(mix: {badge: Badge; share: number}[], colour: 'badge' | 'tint') {
+    let at = 0;
+    return mix.map(({badge, share}) => `var(--${colour}-${badge}) ${at * 100}% ${(at += share) * 100}%`).join(', ');
+}
+
+const badgeStyle = (mix: {badge: Badge; share: number}[]) => ({backgroundImage: `conic-gradient(${hardStops(mix, 'badge')})`});
+const panelStyle = (mix: {badge: Badge; share: number}[]) => ({backgroundImage: `linear-gradient(to right, ${hardStops(mix, 'tint')})`});
 
 const wins = ref<TimelineEvent[]>([]);
 const shown = reactive<Partial<Record<Badge, boolean>>>(Object.fromEntries(FILTERS.map((f) => [f.badge, true])));
@@ -66,11 +84,14 @@ watch(() => props.steamId, async (steamId) => {
             badge: game.status ? BADGES[game.status] : 'default',
             playtime_text: formatPlaytime(game.playtime),
         })),
-    }));
+        mix: [],
+    })).map((event) => ({...event, mix: statusMix(event.games)}));
 }, {immediate: true});
 
 const events = computed(() => {
-    const visible = wins.value.filter((win) => shown[win.badge] ?? true);
+    // a package with games of several statuses shows under each of them
+    const visible = wins.value.filter((win) => (win.mix.length ? win.mix.map((part) => part.badge) : [win.badge])
+        .some((badge) => shown[badge] ?? true));
     return reversed.value ? visible.reverse() : visible;
 });
 
@@ -116,14 +137,16 @@ onBeforeUnmount(() => observer.disconnect());
         <timeline-event v-for="(event, index) in events" :key="event.code">
             <li class="timeline-event" :class="{'timeline-inverted': index % 2 === 1}">
                 <timeline-badge v-reveal :data-reveal="`${event.code}-badge`"
-                                :class="[event.badge, revealClass(`${event.code}-badge`)]">
+                                :class="[event.badge, revealClass(`${event.code}-badge`)]"
+                                :style="event.mix.length ? badgeStyle(event.mix) : undefined">
                     <div class="timeline-badge">
                         <i class="fa fa-trophy"></i>
                     </div>
                 </timeline-badge>
 
                 <timeline-panel v-reveal :data-reveal="`${event.code}-panel`"
-                                :class="[event.status, revealClass(`${event.code}-panel`)]">
+                                :class="[event.status, revealClass(`${event.code}-panel`)]"
+                                :style="event.mix.length ? panelStyle(event.mix) : undefined">
                     <div class="timeline-panel">
                         <timeline-heading>
                             <div class="timeline-heading">

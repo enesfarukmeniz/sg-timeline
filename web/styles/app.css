@@ -78,6 +78,20 @@ timeline-panel .text-muted {
     }
 }
 
+/* status colours by badge, for packages mixing several statuses (the trophy's slices, the card's blend) */
+:root {
+    --badge-success: #3f903f;
+    --badge-danger: #d9534f;
+    --badge-warning: #f0ad4e;
+    --badge-primary: #2e6da4;
+    --badge-default: #777;
+    --tint-success: #e4fff1;
+    --tint-danger: #ffedeb;
+    --tint-warning: #fdfce0;
+    --tint-primary: #fff;
+    --tint-default: #fff;
+}
+
 .blacklisted {
     background-color: #ffedeb;
 }

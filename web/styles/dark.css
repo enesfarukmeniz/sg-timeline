@@ -215,3 +215,17 @@ html[data-theme="dark"] .game-dot-danger { background: var(--blacklisted); }
 html[data-theme="dark"] .game-dot-warning { background: var(--active); }
 html[data-theme="dark"] .game-dot-primary { background: var(--backlog); }
 html[data-theme="dark"] .game-dot-default { background: #6c737d; }
+
+/* packages mixing several statuses: the dark steps */
+html[data-theme="dark"] {
+    --badge-success: var(--beaten);
+    --badge-danger: var(--blacklisted);
+    --badge-warning: var(--active);
+    --badge-primary: var(--backlog);
+    --badge-default: #5d636c;
+    --tint-success: var(--beaten-tint);
+    --tint-danger: var(--blacklisted-tint);
+    --tint-warning: var(--active-tint);
+    --tint-primary: var(--surface);
+    --tint-default: var(--surface);
+}
