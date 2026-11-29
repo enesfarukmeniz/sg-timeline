@@ -169,6 +169,7 @@ const statusShare = computed(() => {
                             <th scope="col">Package</th>
                             <th scope="col" class="num">Wins</th>
                             <th scope="col">Games (app ids)</th>
+                            <th v-if="tab === 'packages'" scope="col"><span class="sr-only">Only DLCs</span></th>
                         </tr>
                     </thead>
                     <tbody>
@@ -179,12 +180,6 @@ const statusShare = computed(() => {
                                     sub {{ row.steam_id }} ·
                                     <a :href="`https://steamdb.info/sub/${row.steam_id}/apps/`" target="_blank" rel="noopener"
                                        title="The games in this package, on SteamDB">SteamDB</a>
-                                    <template v-if="tab === 'packages'">
-                                        ·
-                                        <button type="button" class="link-button" :disabled="saving === row.steam_id"
-                                                title="Only DLCs or soundtracks in it: count it as a DLC, off the timeline and the charts"
-                                                @click="markDlc(row)">Only DLC</button>
-                                    </template>
                                 </div>
                             </th>
                             <td class="num wins">{{ n(row.wins) }}<span class="phone-only"> {{ row.wins === 1 ? 'win' : 'wins' }}</span></td>
@@ -205,6 +200,11 @@ const statusShare = computed(() => {
                                     </li>
                                 </ul>
                                 <div v-if="packageError?.steamId === row.steam_id" class="error">{{ packageError.text }}</div>
+                            </td>
+                            <td v-if="tab === 'packages'" class="dlc-cell">
+                                <button type="button" class="dlc-button" :disabled="saving === row.steam_id"
+                                        title="Only DLCs or soundtracks in it: count it as a DLC, off the timeline and the charts"
+                                        @click="markDlc(row)">Only DLC</button>
                             </td>
                         </tr>
                     </tbody>
@@ -711,17 +711,31 @@ tbody th {
     font-variant-numeric: tabular-nums;
 }
 
-.link-button {
-    padding: 0;
-    border: 0;
+/* far from Save: it takes the package off the timeline */
+.dlc-cell {
+    width: 1%;
+    padding-left: 24px;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.dlc-button {
+    padding: 3px 10px;
+    color: var(--danger);
     background: none;
-    font: inherit;
-    color: var(--link);
+    border: 1px solid var(--danger);
+    border-radius: 6px;
     cursor: pointer;
 }
 
-.link-button:hover:not(:disabled) {
-    text-decoration: underline;
+.dlc-button:hover:not(:disabled) {
+    color: #fff;
+    background: var(--danger);
+}
+
+.dlc-button:disabled {
+    opacity: 0.45;
+    cursor: default;
 }
 
 .not-found {
