@@ -66,6 +66,14 @@ export interface Win {
     ended_at: string; // ISO timestamp
     status: GameStatus | null; // null: unknown (no status source for this game)
     playtime: number | null; // minutes
+    games?: PackageGame[]; // a package of several games: each of them (its status and playtime are theirs combined)
+}
+
+export interface PackageGame {
+    app_id: number;
+    name: string | null; // null: the Steam store doesn't have it
+    status: GameStatus | null;
+    playtime: number | null;
 }
 
 // the statuses are null (unknown) for periods before the user's first nightly snapshot
@@ -110,6 +118,20 @@ export interface AdminOverview {
 }
 
 // GET /api/admin/users (admins only): every user, most recently seen first
+// GET /api/admin/packages: the packages (subs) people won, with their games (empty: not set yet)
+export interface AdminPackage {
+    steam_id: number;
+    name: string | null; // HTML from steamgifts
+    store_url: string;
+    wins: number;
+    apps: {app_id: number; name: string | null}[];
+}
+
+// PUT /api/admin/packages/:steamId
+export interface AdminPackageUpdate {
+    app_ids: number[];
+}
+
 export interface AdminUser {
     steam_id: string;
     display_name: string;

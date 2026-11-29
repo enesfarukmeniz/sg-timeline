@@ -9,6 +9,7 @@ export const STEAM_OPENID_URL = 'https://steamcommunity.com/openid/login';
 export interface FakeSteam {
     valid: boolean;
     players: Map<string, PlayerSummary>;
+    apps: Map<number, string>;
     verified: Record<string, string>[];
     client: SteamClient;
 }
@@ -18,6 +19,7 @@ export function fakeSteam(): FakeSteam {
     const fake: FakeSteam = {
         valid: true,
         players: new Map<string, PlayerSummary>(),
+        apps: new Map<number, string>(),
         verified: [] as Record<string, string>[],
         client: {
             async verifyOpenIdAssertion(params: Record<string, string>) {
@@ -26,6 +28,9 @@ export function fakeSteam(): FakeSteam {
             },
             async getPlayerSummary(steamId: string) {
                 return fake.players.get(steamId) ?? null;
+            },
+            async getAppName(appId: number) {
+                return fake.apps.get(appId) ?? null;
             },
         },
     };

@@ -19,8 +19,10 @@ ul.timeline li .timeline-panel {
     margin-bottom: 0;
 }
 
+/* the cards alternate sides and overlap by 40 px, so they all have the original height; a package
+   listing its games may grow a little, into the free space below it */
 timeline-panel {
-    height: 210px;
+    min-height: 210px;
     border-radius: 14px;
 }
 
@@ -53,6 +55,27 @@ timeline-panel .text-muted {
 
 .timeline {
     margin-top: 160px;
+}
+
+/* phones: every card on one side, so one under the other instead of overlapping */
+@media only screen and (max-width: 767px) {
+    timeline-event {
+        height: auto;
+        margin-top: 16px;
+    }
+
+    timeline-panel {
+        min-height: 0;
+    }
+
+    /* the card can grow here, so the names get the full width */
+    ul.package-games.many {
+        grid-template-columns: 1fr;
+    }
+
+    .timeline {
+        margin-top: 40px;
+    }
 }
 
 .blacklisted {
@@ -182,12 +205,6 @@ div.chart {
     cursor: pointer;
 }
 
-@media (max-width: 768px) {
-    timeline-event {
-        margin-top: -20px;
-    }
-}
-
 @media (min-width: 768px) {
     .page-content {
         width: 738px;
@@ -225,3 +242,53 @@ div.chart {
     text-align: center;
 }
 
+
+/* the games of a package on its timeline card: a dot in the status colour, the name, the playtime */
+.package-games {
+    display: grid;
+    gap: 0 16px;
+    margin: 4px 0 6px;
+    padding: 0;
+    list-style: none;
+    font-size: 12px;
+}
+
+/* many games: two columns, so the card stays short enough for its place on the timeline */
+.package-games.many {
+    grid-template-columns: 1fr 1fr;
+}
+
+.package-games li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    line-height: 18px;
+}
+
+.game-name {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.package-games .game-time {
+    margin-left: auto;
+    white-space: nowrap;
+    line-height: inherit; /* not the 28 px of the card's other muted text */
+}
+
+.game-dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #777;
+}
+
+.game-dot-success { background: #5cb85c; }
+.game-dot-danger { background: #d9534f; }
+.game-dot-warning { background: #f0ad4e; }
+.game-dot-primary { background: #337ab7; }

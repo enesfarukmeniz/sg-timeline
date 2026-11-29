@@ -34,6 +34,8 @@ export const router = createRouter({
         // admins only (ADMIN_STEAM_IDS); "page does not exist" for everyone else
         {path: '/admin', component: AdminPage, props: {tab: 'overview'}},
         {path: '/admin/users', component: AdminPage, props: {tab: 'users'}},
+        {path: '/admin/packages', component: AdminPage, props: {tab: 'packages'}},
+        {path: '/admin/packages/matched', component: AdminPage, props: {tab: 'matched'}},
         {path: '/:pathMatch(.*)*', redirect: '/'},
     ],
 });

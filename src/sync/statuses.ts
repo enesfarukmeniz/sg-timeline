@@ -46,16 +46,19 @@ export interface StatusSyncResult {
     note?: string; // why nothing was read
 }
 
+// the games of the user's wins; a package's are set on the admin page
 async function wonAppIds(db: Database, userId: number): Promise<number[]> {
     const rows = await db.selectFrom('user_wins as w')
         .innerJoin('giveaways as g', 'g.code', 'w.giveaway_code')
         .innerJoin('steam_items as i', (join) =>
             join.onRef('i.kind', '=', 'g.item_kind').onRef('i.steam_id', '=', 'g.item_steam_id'))
-        .select('i.app_id').distinct()
+        .innerJoin('item_app_ids as x', (join) =>
+            join.onRef('x.item_kind', '=', 'i.kind').onRef('x.item_steam_id', '=', 'i.steam_id'))
+        .select('x.app_id').distinct()
         .where('w.user_id', '=', userId)
         .where('i.is_dlc', '=', false)
         .execute();
-    return rows.map((row) => row.app_id);
+    return rows.flatMap((row) => (row.app_id === null ? [] : [row.app_id]));
 }
 
 // null when the user has no BLAEO account

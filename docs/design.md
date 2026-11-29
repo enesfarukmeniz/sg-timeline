@@ -76,6 +76,12 @@ steamlib isn't offered there while the server has no steamlib database configure
 | BLAEO | `backlog-assassins.net/users/+<steamid64>/games.json` | completed and beaten: beaten; won't play: blacklisted; unfinished: active; never played and uncategorized: backlog |
 | none | | statuses stay as they are |
 
+A package (a Steam sub, as some giveaways are) has no status until its games are set on the admin
+page (Packages tab, which lists the won packages without games, with a SteamDB link to look them up
+by hand). A package then has the status most of its games have (ties: beaten, active, backlog,
+blacklisted) and their playtime added up; the `user_item_statuses` view works this out for every
+win.
+
 Games the source doesn't know, or whose progress value isn't in the mapping, keep their status.
 Games without any status are shown grey and are not counted in the status bars.
 

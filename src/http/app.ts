@@ -21,6 +21,7 @@ export interface AppOptions {
     publicUrl: string;
     steamOpenIdUrl: string;
     now?: () => number;
+    steamStoreDelayMs?: number; // tests: no pause between Steam store lookups
 }
 
 // the API under /api; the frontend is served by src/server.ts
@@ -43,7 +44,7 @@ export function createApp(db: Database, options: AppOptions): express.Express {
     api.use(authRoutes({...options, db, sessions, cookieOptions, now}));
     api.use(meRoutes({db, sessions, addJob, adminSteamIds, statusSources}));
     api.use(userRoutes(db));
-    api.use(adminRoutes(db, adminSteamIds, now));
+    api.use(adminRoutes({db, adminSteamIds, addJob, steam: options.steam, now, steamStoreDelayMs: options.steamStoreDelayMs}));
     api.use(() => {
         throw notFound();
     });

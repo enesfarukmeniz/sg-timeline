@@ -36,11 +36,12 @@ export function countedWins(db: Database, userId: number) {
         .where('i.is_dlc', '=', false);
 }
 
-// statuses of the counted wins (a game won twice counts twice); unknown statuses are left out
+// statuses of the counted wins (a game won twice counts twice; a package counts its games' most
+// common status); unknown statuses are left out
 export async function statusCounts(db: Database, userId: number): Promise<Record<GameStatus, number>> {
     const rows = await countedWins(db, userId)
-        .innerJoin('user_games as ug', (join) =>
-            join.onRef('ug.user_id', '=', 'w.user_id').onRef('ug.app_id', '=', 'i.app_id'))
+        .innerJoin('user_item_statuses as ug', (join) => join.onRef('ug.user_id', '=', 'w.user_id')
+            .onRef('ug.item_kind', '=', 'i.kind').onRef('ug.item_steam_id', '=', 'i.steam_id'))
         .select((eb) => ['ug.status', eb.fn.countAll<number>().as('count')])
         .groupBy('ug.status')
         .execute();

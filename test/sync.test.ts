@@ -290,16 +290,33 @@ describe('syncStatuses', () => {
         await checkDlcs(dlcDeps);
         const sources = {steamlib, blaeo: fakeBlaeo({}).client};
 
+        // the package (sub 3) has no known games yet
         const dry = await syncStatuses(db, sources, 1, {dryRun: true});
-        expect(dry).toMatchObject({source: 'steamlib', won: 3, found: 2});
+        expect(dry).toMatchObject({source: 'steamlib', won: 2, found: 1});
         expect(await db.selectFrom('user_games').selectAll().execute()).toEqual([]);
 
         await syncStatuses(db, sources, 1);
         expect(await db.selectFrom('user_games').select(['app_id', 'status', 'playtime']).orderBy('app_id').execute()).toEqual([
-            {app_id: 3, status: 'blacklisted', playtime: 7},
             {app_id: 5, status: 'beaten', playtime: 120},
         ]);
         expect((await syncStatuses(db, sources, 1)).changed).toEqual([]); // nothing new the second time
+    });
+
+    it('gives a package the most common status of its games and their playtime added up', async () => {
+        const sg = fakeSteamgifts({[ALICE]: 'alice'}, {alice: [giveaway('G3', 3, '2026-10-01T10:00:00Z', 'sub')]});
+        await syncSteamgifts(deps(sg.client), 1);
+        await db.insertInto('item_apps').values([3, 1].map((app) => ({item_kind: 'sub' as const, item_steam_id: 3, app_id: app}))).execute();
+
+        // steamlib: app 3 won't play (7 min), app 1 playing (1 min)
+        expect(await syncStatuses(db, {steamlib, blaeo: fakeBlaeo({}).client}, 1)).toMatchObject({won: 2, found: 2});
+        const status = () => db.selectFrom('user_item_statuses').select(['status', 'playtime'])
+            .where('user_id', '=', 1).where('item_kind', '=', 'sub').where('item_steam_id', '=', 3).executeTakeFirst();
+        // one each: a tie goes to active over blacklisted
+        expect(await status()).toEqual({status: 'active', playtime: 8});
+
+        await db.insertInto('item_apps').values({item_kind: 'sub', item_steam_id: 3, app_id: 5}).execute();
+        await db.insertInto('user_games').values({user_id: 1, app_id: 5, status: 'blacklisted', playtime: 2}).execute();
+        expect(await status()).toEqual({status: 'blacklisted', playtime: 10});
     });
 
     it('reads BLAEO when the user picked it: one request, its progress mapped', async () => {

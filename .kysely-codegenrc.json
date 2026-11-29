@@ -18,7 +18,11 @@
       "user_games.status": "GameStatus",
       "statistics.period": "PeriodName",
       "steam_items.kind": "ItemKind",
-      "giveaways.item_kind": "ItemKind"
+      "giveaways.item_kind": "ItemKind",
+      "user_item_statuses.status": "GameStatus",
+      "user_item_statuses.item_kind": "ItemKind",
+      "item_app_ids.item_kind": "ItemKind",
+      "item_apps.item_kind": "ItemKind"
     }
   }
 }

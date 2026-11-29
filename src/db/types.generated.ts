@@ -25,6 +25,19 @@ export interface Giveaways {
   url: string | null;
 }
 
+export interface ItemAppIds {
+  app_id: number | null;
+  item_kind: ItemKind;
+  item_steam_id: number | null;
+}
+
+export interface ItemApps {
+  app_id: number;
+  item_kind: ItemKind;
+  item_steam_id: number;
+  name: string | null;
+}
+
 export interface Sessions {
   created_at: Generated<Timestamp>;
   expires_at: Timestamp;
@@ -67,6 +80,14 @@ export interface UserGames {
   user_id: number;
 }
 
+export interface UserItemStatuses {
+  item_kind: ItemKind;
+  item_steam_id: number | null;
+  playtime: number | null;
+  status: GameStatus;
+  user_id: number | null;
+}
+
 export interface Users {
   avatar_url: string | null;
   crawled_at: Timestamp | null;
@@ -91,11 +112,14 @@ export interface UserWins {
 
 export interface DB {
   giveaways: Giveaways;
+  item_app_ids: ItemAppIds;
+  item_apps: ItemApps;
   sessions: Sessions;
   statistics: Statistics;
   steam_items: SteamItems;
   steamgifts_requests: SteamgiftsRequests;
   user_games: UserGames;
+  user_item_statuses: UserItemStatuses;
   user_wins: UserWins;
   users: Users;
 }

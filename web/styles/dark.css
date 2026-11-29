@@ -208,3 +208,10 @@ html[data-theme="dark"] .dropdown-menu > li > a:focus {
 html[data-theme="dark"] .dropdown-menu .divider {
     background-color: var(--border);
 }
+
+/* package games on the timeline: the dark status steps */
+html[data-theme="dark"] .game-dot-success { background: var(--beaten); }
+html[data-theme="dark"] .game-dot-danger { background: var(--blacklisted); }
+html[data-theme="dark"] .game-dot-warning { background: var(--active); }
+html[data-theme="dark"] .game-dot-primary { background: var(--backlog); }
+html[data-theme="dark"] .game-dot-default { background: #6c737d; }

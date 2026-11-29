@@ -30,13 +30,21 @@ function formatPlaytime(minutes: number | null): string {
     return `${Math.trunc(minutes / 60)}h ${minutes % 60}m`;
 }
 
-interface TimelineEvent extends Omit<Win, 'name' | 'creator_name' | 'image_url'> {
+interface PackageGameRow {
+    key: number;
+    name: string;
+    badge: Badge;
+    playtime_text: string;
+}
+
+interface TimelineEvent extends Omit<Win, 'name' | 'creator_name' | 'image_url' | 'games'> {
     name: string;
     creator_name: string;
     image_url: string;
     badge: Badge;
     win_date: string;
     playtime_text: string;
+    games: PackageGameRow[];
 }
 
 const wins = ref<TimelineEvent[]>([]);
@@ -52,6 +60,12 @@ watch(() => props.steamId, async (steamId) => {
         badge: win.status ? BADGES[win.status] : 'default',
         win_date: dayjs.utc(win.ended_at).format('DD MMMM YYYY'),
         playtime_text: formatPlaytime(win.playtime),
+        games: (win.games ?? []).map((game) => ({
+            key: game.app_id,
+            name: game.name ?? `App ${game.app_id}`,
+            badge: game.status ? BADGES[game.status] : 'default',
+            playtime_text: formatPlaytime(game.playtime),
+        })),
     }));
 }, {immediate: true});
 
@@ -145,6 +159,13 @@ onBeforeUnmount(() => observer.disconnect());
                         <div>
                             Played {{ event.playtime_text }}
                         </div>
+                        <ul v-if="event.games.length" class="package-games" :class="{many: event.games.length > 3}">
+                            <li v-for="game in event.games" :key="game.key" :title="`${game.name}: ${game.playtime_text}`">
+                                <span class="game-dot" :class="`game-dot-${game.badge}`"></span>
+                                <span class="game-name">{{ game.name }}</span>
+                                <span class="text-muted game-time">{{ game.playtime_text }}</span>
+                            </li>
+                        </ul>
                         <div>
                             From <a target="_blank" :href="event.creator_profile_url">{{ event.creator_name }}</a>
                         </div>

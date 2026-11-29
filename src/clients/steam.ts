@@ -18,6 +18,8 @@ export interface SteamClient {
     // asks Steam whether an OpenID assertion it issued is genuine (check_authentication)
     verifyOpenIdAssertion(params: Record<string, string>): Promise<boolean>;
     getPlayerSummary(steamId: string): Promise<PlayerSummary | null>;
+    // a game's name on the Steam store; null when the store doesn't have it (anymore)
+    getAppName(appId: number): Promise<string | null>;
 }
 
 export function createSteamClient(options: {apiKey: string; openIdUrl: string}): SteamClient {
@@ -32,6 +34,15 @@ export function createSteamClient(options: {apiKey: string; openIdUrl: string}):
                 throw new Error(`steam openid returned HTTP ${response.status}`);
             }
             return (await response.text()).split('\n').some((line) => line.trim() === 'is_valid:true');
+        },
+
+        async getAppName(appId) {
+            const response = await fetch(`https://store.steampowered.com/api/appdetails?appids=${appId}&filters=basic`);
+            if (!response.ok) {
+                throw new Error(`steam store returned HTTP ${response.status} for app ${appId}`);
+            }
+            const body = (await response.json()) as Record<string, {success: boolean; data?: {name?: string}}> | null;
+            return body?.[appId]?.data?.name ?? null;
         },
 
         async getPlayerSummary(steamId) {

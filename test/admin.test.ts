@@ -7,13 +7,16 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {createApp} from '../src/http/app.ts';
 import {countSteamgiftsRequest} from '../src/sync/request-counter.ts';
 import {TEST_DATABASE_URL, testDatabase, truncateAll} from './db.ts';
-import {appOptions, fakeSteam} from './fake-steam.ts';
+import {appOptions, fakeSteam, jobRecorder} from './fake-steam.ts';
 
 const db = testDatabase();
 const ADMIN = '76561198000000001';
 const USER = '76561198000000002';
 
-const app = createApp(db, {...appOptions(fakeSteam().client), adminSteamIds: [ADMIN]});
+const queue = jobRecorder();
+const steam = fakeSteam();
+steam.apps.set(220, 'Half-Life 2').set(400, 'Portal');
+const app = createApp(db, {...appOptions(steam.client, undefined, queue.addJob), adminSteamIds: [ADMIN], steamStoreDelayMs: 0});
 
 // a signed-in agent for a user, through a session row (the login itself is tested in auth.test.ts)
 async function agentFor(userId: number) {
@@ -81,5 +84,48 @@ describe('admin', () => {
         expect(body.worker.state).toBe('idle');
         expect(body.worker.tasks).toEqual([{task: 'sync-user', queued: 0, running: 0, failed: 1}]);
         expect(body.failed_syncs).toEqual([{steam_id: USER, display_name: 'user', message: 'steamgifts returned HTTP 503', at: expect.any(String)}]);
+    });
+
+    it('lists won packages and sets their games', async () => {
+        await db.insertInto('steam_items').values([
+            {kind: 'sub', steam_id: 469, app_id: 469, name: 'The Orange Box', store_url: 'https://store/sub/469'},
+            {kind: 'sub', steam_id: 53046, app_id: 289130, name: 'Endless Legend', store_url: 'https://store/sub/53046', image_url: 'x.jpg'},
+            {kind: 'sub', steam_id: 7, app_id: 7, name: 'Not won', store_url: 'https://store/sub/7'},
+        ]).execute();
+        await db.insertInto('giveaways').values([
+            {code: 'OB', item_kind: 'sub', item_steam_id: 469, creator_name: 'x', creator_profile_url: 'x', ended_at: new Date('2020-01-01')},
+            {code: 'EL', item_kind: 'sub', item_steam_id: 53046, creator_name: 'x', creator_profile_url: 'x', ended_at: new Date('2020-01-02')},
+        ]).execute();
+        await db.insertInto('user_wins').values([{user_id: 1, giveaway_code: 'OB'}, {user_id: 2, giveaway_code: 'EL'}]).execute();
+        const admin = await agentFor(1);
+
+        // Endless Legend has its game from before (the old app), without a name
+        expect((await admin.get('/api/admin/packages').expect(200)).body).toEqual([
+            {steam_id: 53046, name: 'Endless Legend', store_url: 'https://store/sub/53046', wins: 1, apps: [{app_id: 289130, name: null}]},
+            {steam_id: 469, name: 'The Orange Box', store_url: 'https://store/sub/469', wins: 1, apps: []},
+        ]);
+
+        queue.jobs.length = 0;
+        await admin.put('/api/admin/packages/469').send({app_ids: [220, 400, 220, 999]}).expect(204);
+        await admin.put('/api/admin/packages/469').send({app_ids: ['x']}).expect(400);
+        await admin.put('/api/admin/packages/1').send({app_ids: [1]}).expect(404);
+        expect(queue.jobs.map((job) => job.payload)).toEqual([{userId: 1}]);
+        const orangeBox = await db.selectFrom('steam_items').select(['app_id', 'image_url']).where('steam_id', '=', 469).executeTakeFirstOrThrow();
+        expect(orangeBox).toEqual({app_id: 220, image_url: 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/220/capsule_184x69.jpg'});
+        expect((await admin.get('/api/admin/packages').expect(200)).body[1].apps).toEqual([
+            {app_id: 220, name: 'Half-Life 2'}, {app_id: 400, name: 'Portal'}, {app_id: 999, name: null},
+        ]);
+
+        // the winner sees each game of the package with its own status
+        await db.insertInto('user_games').values([
+            {user_id: 1, app_id: 220, status: 'beaten', playtime: 600}, {user_id: 1, app_id: 400, status: 'beaten', playtime: 300},
+        ]).execute();
+        const wins = (await admin.get(`/api/users/${ADMIN}/wins`).expect(200)).body as {code: string; status: string; playtime: number; games?: unknown[]}[];
+        expect(wins.find((win) => win.code === 'OB')).toMatchObject({status: 'beaten', playtime: 900, games: [
+            {app_id: 220, name: 'Half-Life 2', status: 'beaten', playtime: 600},
+            {app_id: 400, name: 'Portal', status: 'beaten', playtime: 300},
+            {app_id: 999, name: null, status: null, playtime: null},
+        ]});
+        await (await agentFor(2)).get('/api/admin/packages').expect(404);
     });
 });

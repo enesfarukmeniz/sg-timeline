@@ -3,7 +3,7 @@ import {sql} from 'kysely';
 
 import {utcDay} from './dates.ts';
 import type {Database} from './db/database.ts';
-import type {AdminOverview, AdminUser} from './shared/api.ts';
+import type {AdminOverview, AdminPackage, AdminUser} from './shared/api.ts';
 import {TASK, crontab} from './worker/tasks.ts';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -47,8 +47,8 @@ async function data(db: Database) {
         .innerJoin('giveaways as g', 'g.code', 'w.giveaway_code')
         .innerJoin('steam_items as i', (join) =>
             join.onRef('i.kind', '=', 'g.item_kind').onRef('i.steam_id', '=', 'g.item_steam_id'))
-        .leftJoin('user_games as ug', (join) =>
-            join.onRef('ug.user_id', '=', 'w.user_id').onRef('ug.app_id', '=', 'i.app_id'))
+        .leftJoin('user_item_statuses as ug', (join) => join.onRef('ug.user_id', '=', 'w.user_id')
+            .onRef('ug.item_kind', '=', 'i.kind').onRef('ug.item_steam_id', '=', 'i.steam_id'))
         .select((eb) => [
             eb.fn.countAll<number>().filterWhere('i.is_dlc', '=', false).as('wins'),
             eb.fn.countAll<number>().filterWhere('i.is_dlc', '=', true).as('dlc_wins'),
@@ -146,6 +146,70 @@ export async function adminOverview(db: Database, now: number): Promise<AdminOve
         },
         failed_syncs: queue?.failedSyncs ?? [],
     };
+}
+
+// packages won by anyone, with their games, by name
+export async function adminPackages(db: Database): Promise<AdminPackage[]> {
+    const rows = await db.selectFrom('steam_items as i')
+        .select((eb) => [
+            'i.steam_id', 'i.name', 'i.store_url',
+            eb.selectFrom('user_wins as w')
+                .innerJoin('giveaways as g', 'g.code', 'w.giveaway_code')
+                .whereRef('g.item_kind', '=', 'i.kind')
+                .whereRef('g.item_steam_id', '=', 'i.steam_id')
+                .select((sub) => sub.fn.countAll<number>().as('n'))
+                .as('wins'),
+        ])
+        .where('i.kind', '=', 'sub')
+        .where('i.is_dlc', '=', false)
+        .execute();
+    // the games: set by hand (with names), or the one the old app knew
+    const apps = await db.selectFrom('item_app_ids as x')
+        .leftJoin('item_apps as a', (join) => join.onRef('a.item_kind', '=', 'x.item_kind')
+            .onRef('a.item_steam_id', '=', 'x.item_steam_id').onRef('a.app_id', '=', 'x.app_id'))
+        .select(['x.item_steam_id', 'x.app_id', 'a.name'])
+        .where('x.item_kind', '=', 'sub')
+        .orderBy('x.app_id')
+        .execute();
+    return rows
+        .filter((row) => (row.wins ?? 0) > 0)
+        .map((row) => ({
+            steam_id: row.steam_id, name: row.name, store_url: row.store_url, wins: row.wins ?? 0,
+            apps: apps.filter((app) => app.item_steam_id === row.steam_id).map((app) => ({app_id: app.app_id!, name: app.name})),
+        }))
+        .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''));
+}
+
+const capsule = (appId: number) => `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/capsule_184x69.jpg`;
+
+// The games of a package; returns the users who won it (their statuses are read again). A package
+// without a picture (steamgifts shows none) gets its first game's.
+export async function setPackageApps(db: Database, steamId: number, apps: {app_id: number; name: string | null}[]): Promise<number[] | null> {
+    return db.transaction().execute(async (trx) => {
+        const item = await trx.selectFrom('steam_items').select('image_url')
+            .where('kind', '=', 'sub').where('steam_id', '=', steamId).executeTakeFirst();
+        if (!item) {
+            return null;
+        }
+        await trx.deleteFrom('item_apps').where('item_kind', '=', 'sub').where('item_steam_id', '=', steamId).execute();
+        if (apps.length) {
+            await trx.insertInto('item_apps')
+                .values(apps.map((app) => ({item_kind: 'sub' as const, item_steam_id: steamId, app_id: app.app_id, name: app.name})))
+                .execute();
+        }
+        // app_id: the first game (the sub id itself when none)
+        const first = apps[0]?.app_id;
+        await trx.updateTable('steam_items')
+            .set({app_id: first ?? steamId, ...(!item.image_url && first ? {image_url: capsule(first)} : {})})
+            .where('kind', '=', 'sub').where('steam_id', '=', steamId)
+            .execute();
+        const winners = await trx.selectFrom('user_wins as w')
+            .innerJoin('giveaways as g', 'g.code', 'w.giveaway_code')
+            .select('w.user_id').distinct()
+            .where('g.item_kind', '=', 'sub').where('g.item_steam_id', '=', steamId)
+            .execute();
+        return winners.map((row) => row.user_id);
+    });
 }
 
 // every user, most recently seen first

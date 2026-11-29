@@ -3,15 +3,16 @@ import '@fontsource/barlow-condensed/600.css';
 import '@fontsource-variable/inter/index.css';
 import {computed, onMounted, ref, watch} from 'vue';
 
-import type {AdminOverview, AdminUser} from '../../src/shared/api.ts';
-import {fetchJson} from '../api.ts';
+import type {AdminOverview, AdminPackage, AdminUser} from '../../src/shared/api.ts';
+import {fetchJson, sendJson} from '../api.ts';
 import dayjs from '../dates.ts';
 import {loadSession, session} from '../session.ts';
 
-const props = defineProps<{tab: 'overview' | 'users'}>();
+const props = defineProps<{tab: 'overview' | 'users' | 'packages' | 'matched'}>();
 
 const data = ref<AdminOverview | null>(null);
 const users = ref<AdminUser[] | null>(null);
+const packages = ref<AdminPackage[] | null>(null);
 const updatedAt = ref<string | null>(null);
 const loading = ref(false);
 const failed = ref(false);
@@ -20,7 +21,11 @@ const isAdmin = computed(() => session.me?.is_admin === true);
 async function load() {
     loading.value = true;
     try {
-        if (props.tab === 'users') {
+        if (props.tab === 'packages' || props.tab === 'matched') {
+            packages.value = await fetchJson<AdminPackage[]>('/api/admin/packages');
+            drafts.value = Object.fromEntries(packages.value.map((row) => [row.steam_id, row.apps.map((app) => app.app_id).join(', ')]));
+            updatedAt.value = new Date().toISOString();
+        } else if (props.tab === 'users') {
             users.value = await fetchJson<AdminUser[]>('/api/admin/users');
             updatedAt.value = new Date().toISOString();
         } else {
@@ -42,6 +47,32 @@ onMounted(async () => {
     }
 });
 watch(() => props.tab, () => { if (isAdmin.value) void load(); });
+
+// packages tabs: the ones without games, and the ones with (to look at or correct); saving moves a
+// package to where it belongs
+const drafts = ref<Record<number, string>>({});
+const saving = ref<number | null>(null);
+const packageError = ref<{steamId: number; text: string} | null>(null);
+const parseApps = (text: string) => text.split(/[^0-9]+/).filter(Boolean).map(Number);
+const shownPackages = computed(() => (packages.value ?? []).filter((row) => (props.tab === 'matched') === (row.apps.length > 0)));
+// saving again is still useful while a game has no name (it's looked up on the Steam store)
+const unchanged = (row: AdminPackage) => parseApps(drafts.value[row.steam_id] ?? '').join() === row.apps.map((app) => app.app_id).join()
+    && row.apps.every((app) => app.name !== null);
+const plainName = (html: string | null) => new DOMParser().parseFromString(html ?? '', 'text/html').body.textContent ?? '';
+
+async function savePackage(row: AdminPackage) {
+    const appIds = parseApps(drafts.value[row.steam_id] ?? '');
+    saving.value = row.steam_id;
+    packageError.value = null;
+    try {
+        await sendJson('PUT', `/api/admin/packages/${row.steam_id}`, {app_ids: appIds});
+        await load();
+    } catch {
+        packageError.value = {steamId: row.steam_id, text: 'Could not save'};
+    } finally {
+        saving.value = null;
+    }
+}
 
 // users tab: a filter over name, steam id and steamgifts name
 const filter = ref('');
@@ -96,9 +127,69 @@ const statusShare = computed(() => {
         <nav class="tabs" aria-label="Admin">
             <RouterLink to="/admin" class="tab" :class="{on: tab === 'overview'}">Overview</RouterLink>
             <RouterLink to="/admin/users" class="tab" :class="{on: tab === 'users'}">Users</RouterLink>
+            <RouterLink to="/admin/packages" class="tab" :class="{on: tab === 'packages'}">Packages</RouterLink>
+            <RouterLink to="/admin/packages/matched" class="tab" :class="{on: tab === 'matched'}">Matched</RouterLink>
         </nav>
 
-        <template v-if="tab === 'users'">
+        <template v-if="tab === 'packages' || tab === 'matched'">
+            <p v-if="!packages && failed" class="muted">The packages couldn't be loaded. Try Refresh.</p>
+            <section v-else-if="packages" class="card">
+                <p v-if="tab === 'packages'" class="muted packages-help">
+                    A package (a Steam sub) has no status until its games are known. Type their app ids (the number in
+                    store.steampowered.com/app/<b>…</b>; SteamDB lists a package's games); a package with several games gets
+                    the status most of them have and their playtime added up. Once saved, it moves to Matched.
+                </p>
+                <p v-else class="muted packages-help">
+                    The packages whose games are set. Change the app ids to correct them; emptied, a package goes back to
+                    Packages.
+                </p>
+                <p v-if="!shownPackages.length" class="muted">
+                    {{ tab === 'packages' ? 'Every won package has its games.' : 'No package has its games yet.' }}
+                </p>
+                <table v-else class="packages-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Package</th>
+                            <th scope="col" class="num">Wins</th>
+                            <th scope="col">Games (app ids)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="row in shownPackages" :key="row.steam_id">
+                            <th scope="row">
+                                <a :href="row.store_url" target="_blank" rel="noopener">{{ plainName(row.name) || `sub ${row.steam_id}` }}</a>
+                                <div class="muted steam-id">
+                                    sub {{ row.steam_id }} ·
+                                    <a :href="`https://steamdb.info/sub/${row.steam_id}/`" target="_blank" rel="noopener"
+                                       title="The games in this package, on SteamDB">SteamDB</a>
+                                </div>
+                            </th>
+                            <td class="num wins">{{ n(row.wins) }}<span class="phone-only"> {{ row.wins === 1 ? 'win' : 'wins' }}</span></td>
+                            <td>
+                                <form class="apps" @submit.prevent="savePackage(row)">
+                                    <input v-model="drafts[row.steam_id]" class="filter" inputmode="numeric" placeholder="e.g. 220, 400"
+                                           :aria-label="`App ids of ${plainName(row.name)}`">
+                                    <button class="save" :disabled="saving === row.steam_id || unchanged(row)
+                                        || (tab === 'packages' && !parseApps(drafts[row.steam_id] ?? '').length)">
+                                        {{ saving === row.steam_id ? 'Saving…' : 'Save' }}
+                                    </button>
+                                </form>
+                                <ul v-if="tab === 'matched'" class="app-names">
+                                    <li v-for="app in row.apps" :key="app.app_id">
+                                        <a :href="`https://store.steampowered.com/app/${app.app_id}`" target="_blank" rel="noopener">
+                                            {{ app.name ?? `app ${app.app_id}` }}
+                                        </a>
+                                    </li>
+                                </ul>
+                                <div v-if="packageError?.steamId === row.steam_id" class="error">{{ packageError.text }}</div>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </section>
+        </template>
+
+        <template v-else-if="tab === 'users'">
             <p v-if="!users && failed" class="muted">The users couldn't be loaded. Try Refresh.</p>
             <section v-else-if="users" class="card">
                 <div class="users-head">
@@ -476,6 +567,91 @@ tbody th {
 .tab.on {
     color: var(--text);
     border-bottom-color: var(--accent);
+}
+
+/* packages tab */
+.packages-help {
+    margin: 0 0 12px;
+    line-height: 1.5;
+}
+
+.apps {
+    display: flex;
+    gap: 6px;
+}
+
+.apps .filter {
+    min-width: 0;
+}
+
+.save {
+    padding: 4px 12px;
+    color: #fff;
+    background: var(--accent);
+    border: 0;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.save:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.app-names {
+    margin: 6px 0 0;
+    padding-left: 18px;
+    font-size: 12px;
+}
+
+.error {
+    margin-top: 4px;
+    color: var(--danger);
+    font-size: 12px;
+}
+
+.phone-only {
+    display: none;
+}
+
+/* phones: a package per block, its field full width */
+@media (max-width: 575px) {
+    .packages-table thead {
+        display: none;
+    }
+
+    .packages-table,
+    .packages-table tbody,
+    .packages-table tr,
+    .packages-table th,
+    .packages-table td {
+        display: block;
+        width: 100%;
+    }
+
+    .packages-table tr {
+        padding: 10px 0;
+        border-bottom: 1px solid var(--border);
+    }
+
+    .packages-table th,
+    .packages-table td {
+        padding: 2px 0;
+        border: 0;
+    }
+
+    .packages-table .wins {
+        text-align: left;
+        color: var(--muted);
+    }
+
+    .phone-only {
+        display: inline;
+    }
+
+    .apps .filter {
+        max-width: none;
+    }
 }
 
 .users-head {
